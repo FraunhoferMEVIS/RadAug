@@ -70,6 +70,20 @@ uv run scripts/visualize_augmentations.py --only zoom rotation --samples 6 --see
 uv run scripts/visualize_augmentations.py --device cuda         # run the augmentations on the GPU
 ```
 
+## Benchmark
+
+`scripts/benchmark_augmentations.py` times every augmentation (probability 1, default parameters)
+and the full pipeline on random multi-channel volumes with boxes and masks, on CPU and GPU. For each
+device and volume size it writes the mean and standard deviation of the execution time to
+`benchmark_results/benchmark_cpu.csv` and `benchmark_gpu.csv` (plus `metadata.json` with the
+environment). Out-of-memory errors are recorded in the `status` column.
+
+```bash
+uv run scripts/benchmark_augmentations.py                              # 128^3, 256^3, 384^3 on CPU and GPU
+uv run scripts/benchmark_augmentations.py --sizes 128 256 --repeats 5 --devices cuda
+uv run scripts/benchmark_augmentations.py --per-channel                # also the unsynchronised variants
+```
+
 ## Development
 
 ```bash
