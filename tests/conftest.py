@@ -71,5 +71,6 @@ def always_on() -> list[Augmentation]:
         LowResolution(prob=1.0, synchronize_channels=False),
         Gamma(prob=1.0, p_invert=0.5),
         GIN(prob=1.0),
+        GIN(prob=1.0, synchronize_channels=False),
         ChannelDropout(probabilities=(0.5, 0.5)),
     ]

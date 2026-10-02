@@ -162,6 +162,7 @@ def build_specs() -> list[Spec]:
         Spec("low_resolution", LowResolution(prob=1.0), both),
         Spec("gamma", Gamma(prob=1.0), both),
         Spec("gin", GIN(prob=1.0), both),
+        Spec("gin_per_channel", GIN(prob=1.0, synchronize_channels=False), both),
         Spec("channel_dropout", ChannelDropout(probabilities=(0.5, 0.5)), both),
         Spec(
             "pipeline",

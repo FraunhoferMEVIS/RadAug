@@ -40,7 +40,8 @@ def test_blur_smooths_and_preserves_mass(device) -> None:
     delta[0, 7, 7, 7] = 1.0
     out = GaussianBlur(prob=1.0, sigma_range=(1.0, 1.0)).apply(delta).image
     assert out.max() < 0.2
-    assert torch.isclose(out.sum(), torch.tensor(1.0, device=device), atol=1e-4)
+    # atol covers cuDNN's default TF32 convolutions on Ampere+ GPUs (~1e-3 relative precision)
+    assert torch.isclose(out.sum(), torch.tensor(1.0, device=device), atol=1e-3)
 
 
 def test_blur_per_channel_sigmas_differ(device) -> None:
@@ -104,10 +105,23 @@ def test_low_resolution_removes_detail(device) -> None:
     assert out.std() < noise.std()
 
 
-def test_gin_preserves_channel_norm(image) -> None:
-    out = GIN(prob=1.0).apply(image).image
+@pytest.mark.parametrize("synchronize", [True, False])
+def test_gin_preserves_channel_norm(image, synchronize) -> None:
+    out = GIN(prob=1.0, synchronize_channels=synchronize).apply(image).image
     assert torch.allclose(out.flatten(1).norm(dim=1), image.flatten(1).norm(dim=1), rtol=1e-4)
     assert not torch.allclose(out, image)
+
+
+def test_gin_channel_synchronization(device) -> None:
+    torch.manual_seed(0)
+    base = torch.randn(1, 10, 12, 14, device=device)
+    same = base.repeat(3, 1, 1, 1)  # three identical channels
+    synced = GIN(prob=1.0, synchronize_channels=True).apply(same).image
+    assert torch.allclose(synced[0], synced[1], atol=1e-5)
+    assert torch.allclose(synced[0], synced[2], atol=1e-5)
+    independent = GIN(prob=1.0, synchronize_channels=False).apply(same).image
+    assert not torch.allclose(independent[0], independent[1], atol=1e-3)
+    assert not torch.allclose(independent[0], independent[2], atol=1e-3)
 
 
 def test_channel_dropout_fill_and_mean(device) -> None:

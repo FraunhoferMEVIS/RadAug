@@ -14,23 +14,27 @@ from radaug.base import IntensityAugmentation, check_probability
 
 @dataclass(frozen=True, kw_only=True)
 class GIN(IntensityAugmentation):
-    """Pass every channel through a freshly randomised conv net and blend with the input.
+    """Pass the image through a freshly randomised conv net and blend with the input.
 
-    Weights and biases are drawn from ``N(0, 1)`` on each call. Per channel and layer, a 1x1x1 or
-    3x3x3 kernel is picked; leaky ReLU follows every layer but the last. The output is blended with
-    the input by a random ``alpha`` and rescaled to the Frobenius norm of the input.
+    Weights and biases are drawn from ``N(0, 1)`` on each call. Per layer, a 1x1x1 or 3x3x3 kernel
+    is picked; leaky ReLU follows every layer but the last. The output is blended with the input by
+    a random ``alpha`` and each channel is rescaled to the Frobenius norm of the input channel.
 
     Attributes:
         prob: Probability of applying the augmentation (disabled by default).
         layers: Number of convolution layers (>= 1).
         channels: Width of the hidden layers (>= 1).
         p_kernel_size_one: Probability that a layer uses a 1x1x1 instead of a 3x3x3 kernel.
+        synchronize_channels: Apply the same random network (weights, kernel sizes) and the same
+            ``alpha`` to all channels (``True``), or draw an independent network and ``alpha`` for
+            every channel (``False``).
     """
 
     prob: float = 0.0
     layers: int = 4
     channels: int = 2
     p_kernel_size_one: float = 0.8
+    synchronize_channels: bool = True
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -41,31 +45,27 @@ class GIN(IntensityAugmentation):
 
     @torch.no_grad()
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        dims = [1] + [self.channels] * (self.layers - 1) + [1]
-        dtype, dev = image.dtype, image.device
-        # (weight, bias) pairs for the 3x3x3 and the 1x1x1 variant of every layer.
-        params = [
-            tuple(
-                (
-                    torch.randn(out, inp, k, k, k, dtype=dtype, device=dev),
-                    torch.randn(out, dtype=dtype, device=dev),
-                )
-                for k in (3, 1)
-            )
-            for inp, out in itertools.pairwise(dims)
-        ]
+        if self.synchronize_channels:
+            return self._random_net(image[:, None])[:, 0]
         for c in range(image.shape[0]):
-            source = image[c][None, None]
-            x = source
-            for i, (conv3, conv1) in enumerate(params):
-                weight, bias = conv1 if rnd.chance(self.p_kernel_size_one) else conv3
-                x = F.conv3d(x, weight, bias, padding=weight.shape[-1] // 2)
-                if i < len(params) - 1:
-                    x = F.leaky_relu(x)
-            alpha = rnd.uniform(0.0, 1.0)
-            mixed = alpha * source + (1 - alpha) * x
-            mixed = mixed * (
-                torch.linalg.vector_norm(source) / (torch.linalg.vector_norm(mixed) + 1e-6)
-            )
-            image[c] = mixed[0, 0]
+            image[c] = self._random_net(image[c][None, None])[0, 0]
         return image
+
+    def _random_net(self, x: torch.Tensor) -> torch.Tensor:
+        """Run one freshly drawn network on ``x`` ``(B, 1, D, H, W)`` (all of ``B`` share it)."""
+        dims = [1] + [self.channels] * (self.layers - 1) + [1]
+        out = x
+        for i, (n_in, n_out) in enumerate(itertools.pairwise(dims)):
+            k = 1 if rnd.chance(self.p_kernel_size_one) else 3
+            weight = torch.randn(n_out, n_in, k, k, k, dtype=x.dtype, device=x.device)
+            bias = torch.randn(n_out, dtype=x.dtype, device=x.device)
+            out = F.conv3d(out, weight, bias, padding=k // 2)
+            if i < self.layers - 1:
+                out = F.leaky_relu(out)
+        alpha = rnd.uniform(0.0, 1.0)
+        mixed = alpha * x + (1 - alpha) * out
+        dims_all = (1, 2, 3, 4)
+        scale = torch.linalg.vector_norm(x, dim=dims_all, keepdim=True) / (
+            torch.linalg.vector_norm(mixed, dim=dims_all, keepdim=True) + 1e-6
+        )
+        return mixed * scale

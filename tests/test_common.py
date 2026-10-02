@@ -86,7 +86,9 @@ def test_pipeline_structure() -> None:
     assert Pipeline(zoom=Zoom(prob=0.3)).steps[0].prob == 0.3
     sync = Pipeline(synchronize_channels=False)
     assert not sync.steps[5].synchronize_channels  # noise
+    assert not sync.steps[12].synchronize_channels  # GIN
     assert Pipeline().steps[5].synchronize_channels
+    assert Pipeline().steps[12].synchronize_channels
 
 
 def test_parameters_are_keyword_only_and_immutable() -> None:

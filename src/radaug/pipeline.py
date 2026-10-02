@@ -86,7 +86,7 @@ class Pipeline(Augmentation):
             sync(self.contrast),
             sync(self.low_resolution),
             sync(self.gamma),
-            self.gin,
+            sync(self.gin),
             self.channel_dropout,
         )
         return tuple(step for step in ordered if step is not None)
