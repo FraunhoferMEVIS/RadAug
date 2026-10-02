@@ -13,9 +13,9 @@ from radaug.base import Augmentation, Sample, check_probability, check_targets
 _AXES = {"x": (3, 0), "y": (2, 1), "z": (1, 2)}
 
 
-@dataclass(frozen=True)
-class MirrorConfig:
-    """Configuration of :class:`Mirror`.
+@dataclass(frozen=True, kw_only=True)
+class Mirror(Augmentation):
+    """Flip image, masks and boxes along a random subset of the enabled axes.
 
     Attributes:
         prob: Probability of mirroring at all.
@@ -35,13 +35,6 @@ class MirrorConfig:
             msg = f"axes must be a subset of 'x', 'y', 'z', got unknown {sorted(unknown)}"
             raise ValueError(msg)
 
-
-class Mirror(Augmentation):
-    """Flip image, masks and boxes along a random subset of the enabled axes."""
-
-    def __init__(self, config: MirrorConfig | None = None) -> None:
-        self.config = config or MirrorConfig()
-
     def apply(
         self,
         image: torch.Tensor,
@@ -51,11 +44,10 @@ class Mirror(Augmentation):
     ) -> Sample:
         """Flip the sample; see :class:`Mirror`."""
         check_targets(image, boxes, labels, masks)
-        cfg = self.config
-        if not rnd.chance(cfg.prob):
+        if not rnd.chance(self.prob):
             return Sample(image, boxes, labels, masks)
 
-        flipped = [axis for axis in cfg.axes if rnd.chance(cfg.axis_prob)]
+        flipped = [axis for axis in self.axes if rnd.chance(self.axis_prob)]
         if not flipped:
             return Sample(image, boxes, labels, masks)
 

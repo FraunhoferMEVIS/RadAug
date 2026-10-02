@@ -7,12 +7,14 @@ from dataclasses import dataclass
 import torch
 
 from radaug import _random as rnd
-from radaug.base import IntensityAugmentation, check_probability, check_range
+from radaug.base import IntensityAugmentation, check_range
 
 
-@dataclass(frozen=True)
-class ContrastConfig:
-    """Configuration of :class:`Contrast`.
+@dataclass(frozen=True, kw_only=True)
+class Contrast(IntensityAugmentation):
+    """Scale deviations from the per-channel mean: ``(x - mean) * factor + mean``.
+
+    The original value range is not preserved.
 
     Attributes:
         prob: Probability of applying the augmentation.
@@ -25,24 +27,12 @@ class ContrastConfig:
     synchronize_channels: bool = True
 
     def __post_init__(self) -> None:
-        check_probability("prob", self.prob)
+        super().__post_init__()
         check_range("contrast_range", self.contrast_range)
 
-
-class Contrast(IntensityAugmentation):
-    """Scale deviations from the per-channel mean: ``(x - mean) * factor + mean``.
-
-    The original value range is not preserved.
-    """
-
-    def __init__(self, config: ContrastConfig | None = None) -> None:
-        self.config = config or ContrastConfig()
-        super().__init__(self.config.prob)
-
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        cfg = self.config
-        count = 1 if cfg.synchronize_channels else image.shape[0]
-        factors = [rnd.uniform(*cfg.contrast_range) for _ in range(count)]
+        count = 1 if self.synchronize_channels else image.shape[0]
+        factors = [rnd.uniform(*self.contrast_range) for _ in range(count)]
         tensor = torch.tensor(factors, dtype=image.dtype, device=image.device).view(-1, 1, 1, 1)
         mean = image.mean(dim=(1, 2, 3), keepdim=True)
         return (image - mean) * tensor + mean

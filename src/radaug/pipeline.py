@@ -3,114 +3,103 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import TYPE_CHECKING, TypeVar
 
-from radaug.base import Augmentation, Compose
-from radaug.geometric import (
-    Cutout,
-    CutoutConfig,
-    MinBoxExtent,
-    MinBoxExtentConfig,
-    Mirror,
-    MirrorConfig,
-    Rotation,
-    RotationConfig,
-    Zoom,
-    ZoomConfig,
-)
+from radaug.base import Augmentation, Sample
+from radaug.geometric import Cutout, MinBoxExtent, Mirror, Rotation, Zoom
 from radaug.intensity import (
     GIN,
     AdditiveBrightness,
-    AdditiveBrightnessConfig,
     ChannelDropout,
-    ChannelDropoutConfig,
     Contrast,
-    ContrastConfig,
     Gamma,
-    GammaConfig,
     GaussianBlur,
-    GaussianBlurConfig,
     GaussianNoise,
-    GaussianNoiseConfig,
-    GINConfig,
     LowResolution,
-    LowResolutionConfig,
     MultiplicativeBrightness,
-    MultiplicativeBrightnessConfig,
 )
 
 if TYPE_CHECKING:
+    import torch
     from _typeshed import DataclassInstance
 
-    _C = TypeVar("_C", bound=DataclassInstance)
+    _A = TypeVar("_A", bound=DataclassInstance)
 else:
-    _C = TypeVar("_C")
+    _A = TypeVar("_A")
 
 
-@dataclass(frozen=True)
-class PipelineConfig:
-    """Configuration of :func:`build_pipeline`; set a field to ``None`` to drop that step.
+@dataclass(frozen=True, kw_only=True)
+class Pipeline(Augmentation):
+    """RadYOLO's augmentation pipeline; pass ``None`` for a step to drop it.
 
-    The defaults are the ones of RadYOLO's ``config.yaml``. Note that GIN is disabled
-    (``prob=0``) and channel dropout is a no-op (no probabilities) by default.
-
-    Attributes:
-        synchronize_channels: If not ``None``, overrides ``synchronize_channels`` of all intensity
-            augmentations (RadYOLO: ``not do_intensity_augmentations_per_channel``).
-    """
-
-    zoom: ZoomConfig | None = field(default_factory=ZoomConfig)
-    rotation: RotationConfig | None = field(default_factory=RotationConfig)
-    cutout: CutoutConfig | None = field(default_factory=CutoutConfig)
-    min_box_extent: MinBoxExtentConfig | None = field(default_factory=MinBoxExtentConfig)
-    mirror: MirrorConfig | None = field(default_factory=MirrorConfig)
-    noise: GaussianNoiseConfig | None = field(default_factory=GaussianNoiseConfig)
-    blur: GaussianBlurConfig | None = field(default_factory=GaussianBlurConfig)
-    multiplicative_brightness: MultiplicativeBrightnessConfig | None = field(
-        default_factory=MultiplicativeBrightnessConfig
-    )
-    additive_brightness: AdditiveBrightnessConfig | None = field(
-        default_factory=AdditiveBrightnessConfig
-    )
-    contrast: ContrastConfig | None = field(default_factory=ContrastConfig)
-    low_resolution: LowResolutionConfig | None = field(default_factory=LowResolutionConfig)
-    gamma: GammaConfig | None = field(default_factory=GammaConfig)
-    gin: GINConfig | None = field(default_factory=GINConfig)
-    channel_dropout: ChannelDropoutConfig | None = field(default_factory=ChannelDropoutConfig)
-    synchronize_channels: bool | None = None
-
-
-def build_pipeline(config: PipelineConfig | None = None) -> Compose:
-    """Build RadYOLO's pipeline.
+    Each step defaults to the augmentation with RadYOLO's ``config.yaml`` parameters (note that GIN
+    is disabled with ``prob=0`` and channel dropout is a no-op without probabilities), e.g.
+    ``Pipeline(zoom=Zoom(prob=0.3), rotation=None, gin=GIN(prob=0.2))``.
 
     Order: zoom, rotation, cutout, min box extent, mirror (geometric); noise, blur, multiplicative
     brightness, additive brightness, contrast, low resolution, gamma, GIN, channel dropout
     (intensity).
+
+    Attributes:
+        synchronize_channels: If not ``None``, overrides ``synchronize_channels`` of all intensity
+            steps that have it (RadYOLO: ``not do_intensity_augmentations_per_channel``).
     """
-    cfg = config or PipelineConfig()
-    sync = cfg.synchronize_channels
 
-    def sync_override(c: _C) -> _C:
-        return c if sync is None else replace(c, synchronize_channels=sync)
+    zoom: Zoom | None = field(default_factory=Zoom)
+    rotation: Rotation | None = field(default_factory=Rotation)
+    cutout: Cutout | None = field(default_factory=Cutout)
+    min_box_extent: MinBoxExtent | None = field(default_factory=MinBoxExtent)
+    mirror: Mirror | None = field(default_factory=Mirror)
+    noise: GaussianNoise | None = field(default_factory=GaussianNoise)
+    blur: GaussianBlur | None = field(default_factory=GaussianBlur)
+    multiplicative_brightness: MultiplicativeBrightness | None = field(
+        default_factory=MultiplicativeBrightness
+    )
+    additive_brightness: AdditiveBrightness | None = field(default_factory=AdditiveBrightness)
+    contrast: Contrast | None = field(default_factory=Contrast)
+    low_resolution: LowResolution | None = field(default_factory=LowResolution)
+    gamma: Gamma | None = field(default_factory=Gamma)
+    gin: GIN | None = field(default_factory=GIN)
+    channel_dropout: ChannelDropout | None = field(default_factory=ChannelDropout)
+    synchronize_channels: bool | None = None
 
-    steps: list[Augmentation | None] = [
-        Zoom(cfg.zoom) if cfg.zoom else None,
-        Rotation(cfg.rotation) if cfg.rotation else None,
-        Cutout(cfg.cutout) if cfg.cutout else None,
-        MinBoxExtent(cfg.min_box_extent) if cfg.min_box_extent else None,
-        Mirror(cfg.mirror) if cfg.mirror else None,
-        GaussianNoise(sync_override(cfg.noise)) if cfg.noise else None,
-        GaussianBlur(sync_override(cfg.blur)) if cfg.blur else None,
-        MultiplicativeBrightness(sync_override(cfg.multiplicative_brightness))
-        if cfg.multiplicative_brightness
-        else None,
-        AdditiveBrightness(sync_override(cfg.additive_brightness))
-        if cfg.additive_brightness
-        else None,
-        Contrast(sync_override(cfg.contrast)) if cfg.contrast else None,
-        LowResolution(sync_override(cfg.low_resolution)) if cfg.low_resolution else None,
-        Gamma(sync_override(cfg.gamma)) if cfg.gamma else None,
-        GIN(cfg.gin) if cfg.gin else None,
-        ChannelDropout(cfg.channel_dropout) if cfg.channel_dropout else None,
-    ]
-    return Compose([step for step in steps if step is not None])
+    @cached_property
+    def steps(self) -> tuple[Augmentation, ...]:
+        """The enabled augmentations in the order they are applied."""
+
+        def sync(step: _A | None) -> _A | None:
+            if step is None or self.synchronize_channels is None:
+                return step
+            return replace(step, synchronize_channels=self.synchronize_channels)
+
+        ordered = (
+            self.zoom,
+            self.rotation,
+            self.cutout,
+            self.min_box_extent,
+            self.mirror,
+            sync(self.noise),
+            sync(self.blur),
+            sync(self.multiplicative_brightness),
+            sync(self.additive_brightness),
+            sync(self.contrast),
+            sync(self.low_resolution),
+            sync(self.gamma),
+            self.gin,
+            self.channel_dropout,
+        )
+        return tuple(step for step in ordered if step is not None)
+
+    def apply(
+        self,
+        image: torch.Tensor,
+        boxes: torch.Tensor | None = None,
+        labels: torch.Tensor | None = None,
+        masks: torch.Tensor | None = None,
+    ) -> Sample:
+        """Run all enabled steps in order and return the final sample."""
+        sample = Sample(image, boxes, labels, masks)
+        for step in self.steps:
+            sample = step.apply(*sample)
+        return sample

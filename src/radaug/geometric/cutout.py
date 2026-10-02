@@ -11,9 +11,12 @@ from radaug._boxes import filter_targets, intersection_over_box
 from radaug.base import Augmentation, Sample, check_probability, check_targets
 
 
-@dataclass(frozen=True)
-class CutoutConfig:
-    """Configuration of :class:`Cutout`.
+@dataclass(frozen=True, kw_only=True)
+class Cutout(Augmentation):
+    """Overwrite random cuboids with a constant and drop boxes that are mostly covered.
+
+    Each cutout is filled with one value drawn from ``U(image.min(), image.max())``, shared by
+    all channels. Masks are not painted; only the instances of dropped boxes are removed.
 
     Attributes:
         prob: Probability of applying the cutouts (one gate for all of them).
@@ -34,17 +37,6 @@ class CutoutConfig:
                 msg = f"invalid cutout params entry {(fraction, repeats)}"
                 raise ValueError(msg)
 
-
-class Cutout(Augmentation):
-    """Overwrite random cuboids with a constant and drop boxes that are mostly covered.
-
-    Each cutout is filled with one value drawn from ``U(image.min(), image.max())``, shared by
-    all channels. Masks are not painted; only the instances of dropped boxes are removed.
-    """
-
-    def __init__(self, config: CutoutConfig | None = None) -> None:
-        self.config = config or CutoutConfig()
-
     def apply(
         self,
         image: torch.Tensor,
@@ -54,8 +46,7 @@ class Cutout(Augmentation):
     ) -> Sample:
         """Apply the cutouts and update the targets; see :class:`Cutout`."""
         check_targets(image, boxes, labels, masks)
-        cfg = self.config
-        if not rnd.chance(cfg.prob):
+        if not rnd.chance(self.prob):
             return Sample(image, boxes, labels, masks)
 
         out_image = image.clone()
@@ -67,7 +58,7 @@ class Cutout(Augmentation):
             else None
         )
 
-        for fraction, repeats in cfg.params:
+        for fraction, repeats in self.params:
             for _ in range(repeats):
                 size = [rnd.randint(1, max(1, int(n * fraction))) for n in (D, H, W)]
                 start = [
@@ -82,7 +73,7 @@ class Cutout(Augmentation):
                         [start[2], start[1], start[0], stop[2], stop[1], stop[0]],
                         dtype=boxes.dtype, device=boxes.device,
                     )  # fmt: skip
-                    alive &= intersection_over_box(boxes, region) < cfg.iov_threshold
+                    alive &= intersection_over_box(boxes, region) < self.iov_threshold
 
         if boxes is None or alive is None:
             return Sample(out_image, boxes, labels, masks)

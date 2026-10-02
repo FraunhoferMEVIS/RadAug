@@ -6,12 +6,16 @@ from dataclasses import dataclass
 
 import torch
 
-from radaug.base import IntensityAugmentation, check_probability
+from radaug.base import Augmentation, Sample, check_image, check_probability
 
 
-@dataclass(frozen=True)
-class ChannelDropoutConfig:
-    """Configuration of :class:`ChannelDropout`.
+@dataclass(frozen=True, kw_only=True)
+class ChannelDropout(Augmentation):
+    """Replace at most one channel by a constant.
+
+    Each channel is sampled with its probability; if several trigger, one is picked with
+    probability proportional to its drop probability. The per channel probabilities are the only
+    gate, there is no separate ``prob``.
 
     Attributes:
         probabilities: Per channel probability of being dropped. Must be empty (disabled) or have
@@ -28,30 +32,26 @@ class ChannelDropoutConfig:
         for p in self.probabilities:
             check_probability("probabilities", p)
 
-
-class ChannelDropout(IntensityAugmentation):
-    """Replace at most one channel by a constant.
-
-    Each channel is sampled with its probability; if several trigger, one is picked with
-    probability proportional to its drop probability.
-    """
-
-    def __init__(self, config: ChannelDropoutConfig | None = None) -> None:
-        self.config = config or ChannelDropoutConfig()
-        super().__init__(1.0)  # the per channel probabilities are the only gate
-
-    def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        cfg = self.config
-        if not cfg.probabilities:
-            return image
-        if len(cfg.probabilities) != image.shape[0]:
-            msg = f"got {len(cfg.probabilities)} probabilities for {image.shape[0]} channels"
+    def apply(
+        self,
+        image: torch.Tensor,
+        boxes: torch.Tensor | None = None,
+        labels: torch.Tensor | None = None,
+        masks: torch.Tensor | None = None,
+    ) -> Sample:
+        """Drop at most one channel; ``boxes``, ``labels`` and ``masks`` are passed through."""
+        check_image(image)
+        if not self.probabilities:
+            return Sample(image, boxes, labels, masks)
+        if len(self.probabilities) != image.shape[0]:
+            msg = f"got {len(self.probabilities)} probabilities for {image.shape[0]} channels"
             raise ValueError(msg)
-        probs = torch.tensor(cfg.probabilities, dtype=torch.float32)
+        probs = torch.tensor(self.probabilities, dtype=torch.float32)
         triggered = torch.nonzero(torch.bernoulli(probs)).flatten()
         if triggered.numel() == 0:
-            return image
+            return Sample(image, boxes, labels, masks)
         weights = probs[triggered]
         chosen = int(triggered[torch.multinomial(weights / weights.sum(), 1)].item())
-        image[chosen] = image[chosen].mean() if cfg.use_mean else cfg.fill_value
-        return image
+        out = image.clone()
+        out[chosen] = out[chosen].mean() if self.use_mean else self.fill_value
+        return Sample(out, boxes, labels, masks)

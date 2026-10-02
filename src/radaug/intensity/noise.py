@@ -7,12 +7,12 @@ from dataclasses import dataclass
 import torch
 
 from radaug import _random as rnd
-from radaug.base import IntensityAugmentation, check_probability, check_range
+from radaug.base import IntensityAugmentation, check_range
 
 
-@dataclass(frozen=True)
-class GaussianNoiseConfig:
-    """Configuration of :class:`GaussianNoise`.
+@dataclass(frozen=True, kw_only=True)
+class GaussianNoise(IntensityAugmentation):
+    """Add zero-mean Gaussian noise generated on the device of the image.
 
     Attributes:
         prob: Probability of applying the noise.
@@ -26,28 +26,17 @@ class GaussianNoiseConfig:
     synchronize_channels: bool = True
 
     def __post_init__(self) -> None:
-        check_probability("prob", self.prob)
+        super().__post_init__()
         check_range("sigma_range", self.sigma_range, min_value=0.0)
 
-
-class GaussianNoise(IntensityAugmentation):
-    """Add zero-mean Gaussian noise generated on the device of the image."""
-
-    def __init__(self, config: GaussianNoiseConfig | None = None) -> None:
-        self.config = config or GaussianNoiseConfig()
-        super().__init__(self.config.prob)
-
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        cfg = self.config
         C = image.shape[0]
-        if cfg.synchronize_channels:
-            sigma = rnd.uniform(*cfg.sigma_range)
-            return (
-                image
-                + torch.randn(1, *image.shape[1:], dtype=image.dtype, device=image.device) * sigma
-            )
+        if self.synchronize_channels:
+            sigma = rnd.uniform(*self.sigma_range)
+            noise = torch.randn(1, *image.shape[1:], dtype=image.dtype, device=image.device)
+            return image + noise * sigma
         sigmas = torch.tensor(
-            [rnd.uniform(*cfg.sigma_range) for _ in range(C)],
+            [rnd.uniform(*self.sigma_range) for _ in range(C)],
             dtype=image.dtype,
             device=image.device,
         )

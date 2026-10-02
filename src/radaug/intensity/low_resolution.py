@@ -8,12 +8,12 @@ import torch
 import torch.nn.functional as F  # noqa: N812
 
 from radaug import _random as rnd
-from radaug.base import IntensityAugmentation, check_probability, check_range
+from radaug.base import IntensityAugmentation, check_range
 
 
-@dataclass(frozen=True)
-class LowResolutionConfig:
-    """Configuration of :class:`LowResolution`.
+@dataclass(frozen=True, kw_only=True)
+class LowResolution(IntensityAugmentation):
+    """Downsample each axis by a random factor (nearest) and upsample back (trilinear).
 
     Attributes:
         prob: Probability of applying the augmentation.
@@ -26,29 +26,20 @@ class LowResolutionConfig:
     synchronize_channels: bool = True
 
     def __post_init__(self) -> None:
-        check_probability("prob", self.prob)
+        super().__post_init__()
         check_range("scale_range", self.scale_range, strictly_above=0.0)
         if self.scale_range[1] > 1.0:
             msg = f"scale_range must be within (0, 1], got {self.scale_range}"
             raise ValueError(msg)
 
-
-class LowResolution(IntensityAugmentation):
-    """Downsample each axis by a random factor (nearest) and upsample back (trilinear)."""
-
-    def __init__(self, config: LowResolutionConfig | None = None) -> None:
-        self.config = config or LowResolutionConfig()
-        super().__init__(self.config.prob)
-
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        cfg = self.config
         original = tuple(image.shape[1:])
 
         def draw() -> tuple[int, ...]:
-            scales = [rnd.uniform(*cfg.scale_range) for _ in range(3)]
+            scales = [rnd.uniform(*self.scale_range) for _ in range(3)]
             return tuple(max(1, round(n * s)) for n, s in zip(original, scales, strict=True))
 
-        if cfg.synchronize_channels:
+        if self.synchronize_channels:
             return _resample(image[None], draw(), original)[0]
         for c in range(image.shape[0]):
             image[c] = _resample(image[c][None, None], draw(), original)[0, 0]

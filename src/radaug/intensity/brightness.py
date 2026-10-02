@@ -7,12 +7,12 @@ from dataclasses import dataclass
 import torch
 
 from radaug import _random as rnd
-from radaug.base import IntensityAugmentation, check_probability, check_range
+from radaug.base import IntensityAugmentation, check_range
 
 
-@dataclass(frozen=True)
-class MultiplicativeBrightnessConfig:
-    """Configuration of :class:`MultiplicativeBrightness`.
+@dataclass(frozen=True, kw_only=True)
+class MultiplicativeBrightness(IntensityAugmentation):
+    """Multiply the image by a random factor.
 
     Attributes:
         prob: Probability of applying the augmentation.
@@ -25,28 +25,19 @@ class MultiplicativeBrightnessConfig:
     synchronize_channels: bool = True
 
     def __post_init__(self) -> None:
-        check_probability("prob", self.prob)
+        super().__post_init__()
         check_range("multiplier_range", self.multiplier_range)
 
-
-class MultiplicativeBrightness(IntensityAugmentation):
-    """Multiply the image by a random factor."""
-
-    def __init__(self, config: MultiplicativeBrightnessConfig | None = None) -> None:
-        self.config = config or MultiplicativeBrightnessConfig()
-        super().__init__(self.config.prob)
-
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        cfg = self.config
-        count = 1 if cfg.synchronize_channels else image.shape[0]
-        factors = [rnd.uniform(*cfg.multiplier_range) for _ in range(count)]
+        count = 1 if self.synchronize_channels else image.shape[0]
+        factors = [rnd.uniform(*self.multiplier_range) for _ in range(count)]
         tensor = torch.tensor(factors, dtype=image.dtype, device=image.device)
         return image * tensor.view(-1, 1, 1, 1)
 
 
-@dataclass(frozen=True)
-class AdditiveBrightnessConfig:
-    """Configuration of :class:`AdditiveBrightness`.
+@dataclass(frozen=True, kw_only=True)
+class AdditiveBrightness(IntensityAugmentation):
+    """Add a constant drawn from ``N(mu, sigma**2)`` to the image.
 
     Attributes:
         prob: Probability of applying the augmentation.
@@ -61,22 +52,13 @@ class AdditiveBrightnessConfig:
     synchronize_channels: bool = True
 
     def __post_init__(self) -> None:
-        check_probability("prob", self.prob)
+        super().__post_init__()
         if self.sigma < 0:
             msg = f"sigma must be >= 0, got {self.sigma}"
             raise ValueError(msg)
 
-
-class AdditiveBrightness(IntensityAugmentation):
-    """Add a constant drawn from ``N(mu, sigma**2)`` to the image."""
-
-    def __init__(self, config: AdditiveBrightnessConfig | None = None) -> None:
-        self.config = config or AdditiveBrightnessConfig()
-        super().__init__(self.config.prob)
-
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        cfg = self.config
-        count = 1 if cfg.synchronize_channels else image.shape[0]
-        shifts = [rnd.normal(cfg.mu, cfg.sigma) for _ in range(count)]
+        count = 1 if self.synchronize_channels else image.shape[0]
+        shifts = [rnd.normal(self.mu, self.sigma) for _ in range(count)]
         tensor = torch.tensor(shifts, dtype=image.dtype, device=image.device)
         return image + tensor.view(-1, 1, 1, 1)

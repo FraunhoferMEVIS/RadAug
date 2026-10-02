@@ -9,12 +9,12 @@ import torch
 import torch.nn.functional as F  # noqa: N812
 
 from radaug import _random as rnd
-from radaug.base import IntensityAugmentation, check_probability, check_range
+from radaug.base import IntensityAugmentation, check_range
 
 
-@dataclass(frozen=True)
-class GaussianBlurConfig:
-    """Configuration of :class:`GaussianBlur`.
+@dataclass(frozen=True, kw_only=True)
+class GaussianBlur(IntensityAugmentation):
+    """Blur with an anisotropic Gaussian (independent sigma per axis, zero padding at borders).
 
     Attributes:
         prob: Probability of applying the blur.
@@ -27,24 +27,15 @@ class GaussianBlurConfig:
     synchronize_channels: bool = True
 
     def __post_init__(self) -> None:
-        check_probability("prob", self.prob)
+        super().__post_init__()
         check_range("sigma_range", self.sigma_range, strictly_above=0.0)
 
-
-class GaussianBlur(IntensityAugmentation):
-    """Blur with an anisotropic Gaussian (independent sigma per axis, zero padding at borders)."""
-
-    def __init__(self, config: GaussianBlurConfig | None = None) -> None:
-        self.config = config or GaussianBlurConfig()
-        super().__init__(self.config.prob)
-
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        cfg = self.config
-        if cfg.synchronize_channels:
-            sigmas = [rnd.uniform(*cfg.sigma_range) for _ in range(3)]
+        if self.synchronize_channels:
+            sigmas = [rnd.uniform(*self.sigma_range) for _ in range(3)]
             return _blur(image[:, None], sigmas)[:, 0]
         for c in range(image.shape[0]):
-            sigmas = [rnd.uniform(*cfg.sigma_range) for _ in range(3)]
+            sigmas = [rnd.uniform(*self.sigma_range) for _ in range(3)]
             image[c] = _blur(image[c][None, None], sigmas)[0, 0]
         return image
 

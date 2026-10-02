@@ -14,9 +14,14 @@ from radaug._boxes import filter_targets
 from radaug.base import Augmentation, Sample, check_probability, check_range, check_targets
 
 
-@dataclass(frozen=True)
-class RotationConfig:
-    """Configuration of :class:`Rotation`.
+@dataclass(frozen=True, kw_only=True)
+class Rotation(Augmentation):
+    """Rotate the volume by independent random angles around the x, y and z axes.
+
+    The rotation is about the volume centre with ``R = Rz @ Ry @ Rx`` acting on ``(x, y, z)``
+    voxel coordinates, so it is a rigid rotation even for non-cubic volumes. The image is
+    resampled bilinearly and masks with nearest neighbour. Box corners are rotated and replaced
+    by their axis-aligned bounding box.
 
     Attributes:
         prob: Probability of applying the rotation.
@@ -43,19 +48,6 @@ class RotationConfig:
         for name in ("angle_x", "angle_y", "angle_z"):
             check_range(name, getattr(self, name))
 
-
-class Rotation(Augmentation):
-    """Rotate the volume by independent random angles around the x, y and z axes.
-
-    The rotation is about the volume centre with ``R = Rz @ Ry @ Rx`` acting on ``(x, y, z)``
-    voxel coordinates, so it is a rigid rotation even for non-cubic volumes. The image is
-    resampled bilinearly and masks with nearest neighbour. Box corners are rotated and replaced
-    by their axis-aligned bounding box.
-    """
-
-    def __init__(self, config: RotationConfig | None = None) -> None:
-        self.config = config or RotationConfig()
-
     def apply(
         self,
         image: torch.Tensor,
@@ -65,11 +57,10 @@ class Rotation(Augmentation):
     ) -> Sample:
         """Rotate the image and update the targets; see :class:`Rotation`."""
         check_targets(image, boxes, labels, masks)
-        cfg = self.config
-        if not rnd.chance(cfg.prob):
+        if not rnd.chance(self.prob):
             return Sample(image, boxes, labels, masks)
 
-        angles = [math.radians(rnd.uniform(*r)) for r in (cfg.angle_x, cfg.angle_y, cfg.angle_z)]
+        angles = [math.radians(rnd.uniform(*r)) for r in (self.angle_x, self.angle_y, self.angle_z)]
         rotation = _rotation_matrix(*angles)  # float64, CPU
         C, D, H, W = image.shape
         extent_xyz = torch.tensor([W, H, D], dtype=torch.float64)
@@ -82,7 +73,7 @@ class Rotation(Augmentation):
         theta[0, :, :3] = linear.to(image.dtype)
         grid = F.affine_grid(theta, [1, C, D, H, W], align_corners=True)
 
-        fill = float(image.min().item()) if cfg.fill_value is None else cfg.fill_value
+        fill = float(image.min().item()) if self.fill_value is None else self.fill_value
         out_image = (
             F.grid_sample(
                 image[None] - fill, grid, mode="bilinear", padding_mode="zeros", align_corners=True
@@ -101,8 +92,8 @@ class Rotation(Augmentation):
         if boxes is None:
             return Sample(out_image, boxes, labels, out_masks)
 
-        new_boxes = _rotate_boxes(boxes, rotation, extent_xyz, cfg.keep_box_volume)
-        keep = ((new_boxes[:, 3:] - new_boxes[:, :3]) > cfg.min_box_extent).all(dim=1)
+        new_boxes = _rotate_boxes(boxes, rotation, extent_xyz, self.keep_box_volume)
+        keep = ((new_boxes[:, 3:] - new_boxes[:, :3]) > self.min_box_extent).all(dim=1)
         return filter_targets(keep, out_image, new_boxes, labels, out_masks)
 
 

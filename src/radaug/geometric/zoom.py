@@ -13,9 +13,14 @@ from radaug._boxes import filter_targets
 from radaug.base import Augmentation, Sample, check_probability, check_targets
 
 
-@dataclass(frozen=True)
-class ZoomConfig:
-    """Configuration of :class:`Zoom`.
+@dataclass(frozen=True, kw_only=True)
+class Zoom(Augmentation):
+    """Rescale the volume and crop or pad it back to its original shape.
+
+    Per axis, a zoom-in randomly crops the enlarged volume and a zoom-out randomly places the
+    shrunken volume on a canvas of the original shape. Boxes are scaled and shifted accordingly,
+    clamped to the image, and dropped when their centre leaves the image (see ``center_margin``).
+    The image is resized trilinearly, masks with nearest-exact interpolation.
 
     Attributes:
         prob: Probability of applying the zoom.
@@ -46,19 +51,6 @@ class ZoomConfig:
             msg = f"padding must be 'constant' or 'random', got {self.padding!r}"
             raise ValueError(msg)
 
-
-class Zoom(Augmentation):
-    """Rescale the volume and crop or pad it back to its original shape.
-
-    Per axis, a zoom-in randomly crops the enlarged volume and a zoom-out randomly places the
-    shrunken volume on a canvas of the original shape. Boxes are scaled and shifted accordingly,
-    clamped to the image, and dropped when their centre leaves the image (see ``center_margin``).
-    The image is resized trilinearly, masks with nearest-exact interpolation.
-    """
-
-    def __init__(self, config: ZoomConfig | None = None) -> None:
-        self.config = config or ZoomConfig()
-
     def apply(
         self,
         image: torch.Tensor,
@@ -68,15 +60,14 @@ class Zoom(Augmentation):
     ) -> Sample:
         """Zoom the image and update the targets; see :class:`Zoom`."""
         check_targets(image, boxes, labels, masks)
-        cfg = self.config
-        if not rnd.chance(cfg.prob):
+        if not rnd.chance(self.prob):
             return Sample(image, boxes, labels, masks)
 
         size = tuple(image.shape[1:])  # (D, H, W)
-        if cfg.uniform:
-            factors = (rnd.uniform(cfg.min_zoom, cfg.max_zoom),) * 3
+        if self.uniform:
+            factors = (rnd.uniform(self.min_zoom, self.max_zoom),) * 3
         else:
-            factors = tuple(rnd.uniform(cfg.min_zoom, cfg.max_zoom) for _ in range(3))
+            factors = tuple(rnd.uniform(self.min_zoom, self.max_zoom) for _ in range(3))
 
         zoomed = _resize(image, factors, "trilinear")
         new_size = tuple(zoomed.shape[1:])
@@ -92,9 +83,9 @@ class Zoom(Augmentation):
         fill: float | None = None
         if (
             any(new < old for new, old in zip(new_size, size, strict=True))
-            and cfg.padding == "constant"
+            and self.padding == "constant"
         ):
-            fill = float(image.min().item()) if cfg.fill_value is None else cfg.fill_value
+            fill = float(image.min().item()) if self.fill_value is None else self.fill_value
         out_image = _place(zoomed, crop, pad, size, fill)
 
         out_masks = masks
@@ -115,11 +106,9 @@ class Zoom(Augmentation):
         limit = torch.tensor(extent * 2, dtype=dtype, device=dev)
 
         centers = (new_boxes[:, :3] + new_boxes[:, 3:]) / 2
-        keep = ((centers >= -cfg.center_margin) & (centers <= limit[:3] + cfg.center_margin)).all(
-            dim=1
-        )
+        inside = (centers >= -self.center_margin) & (centers <= limit[:3] + self.center_margin)
         new_boxes = torch.minimum(new_boxes.clamp(min=0), limit)
-        return filter_targets(keep, out_image, new_boxes, labels, out_masks)
+        return filter_targets(inside.all(dim=1), out_image, new_boxes, labels, out_masks)
 
 
 def _resize(tensor: torch.Tensor, factors: tuple[float, ...], mode: str) -> torch.Tensor:

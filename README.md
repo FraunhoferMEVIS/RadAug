@@ -22,19 +22,20 @@ from the global torch RNG (`torch.manual_seed`).
 
 ```python
 import torch
-from radaug import Zoom, ZoomConfig, GaussianNoise, build_pipeline
+from radaug import GIN, GaussianNoise, Pipeline, Zoom
 
 image = torch.randn(2, 64, 96, 80, device="cuda")
 boxes = torch.tensor([[10.0, 12, 8, 40, 50, 30]], device="cuda")
 labels = torch.tensor([1], device="cuda")
 
-zoom = Zoom(ZoomConfig(prob=1.0, min_zoom=0.8, max_zoom=1.2))
+# Parameters are keyword-only constructor arguments; defaults match RadYOLO's config.yaml.
+zoom = Zoom(prob=1.0, min_zoom=0.8, max_zoom=1.2)
 image, boxes, labels, masks = zoom.apply(image, boxes, labels)  # masks=None
 
-noise = GaussianNoise()  # defaults match RadYOLO's config.yaml
-image, *_ = noise.apply(image)
+image, *_ = GaussianNoise(prob=0.5, sigma_range=(0.0, 0.05)).apply(image)
 
-pipeline = build_pipeline()  # RadYOLO's full pipeline and order
+# RadYOLO's full pipeline and order; replace a step, or pass None to drop it.
+pipeline = Pipeline(zoom=Zoom(prob=0.3), gin=GIN(prob=0.2), cutout=None)
 image, boxes, labels, masks = pipeline.apply(image, boxes, labels)
 ```
 
@@ -43,7 +44,7 @@ image, boxes, labels, masks = pipeline.apply(image, boxes, labels)
 Geometric: `Zoom`, `Rotation`, `Cutout`, `Mirror`, `MinBoxExtent`.
 Intensity: `GaussianNoise`, `GaussianBlur`, `MultiplicativeBrightness`, `AdditiveBrightness`,
 `Contrast`, `LowResolution`, `Gamma`, `GIN`, `ChannelDropout`.
-Each has a `<Name>Config` frozen dataclass whose defaults are RadYOLO's.
+Each is a frozen, keyword-only dataclass whose fields are its parameters and whose defaults are RadYOLO's.
 
 Differences from RadYOLO:
 

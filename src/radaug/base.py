@@ -73,15 +73,15 @@ class Augmentation(ABC):
 class IntensityAugmentation(Augmentation):
     """Base class for augmentations that only change voxel values.
 
-    Subclasses implement :meth:`_transform`, which receives a private copy of the image.
-
-    Args:
-        probability: Probability that the augmentation fires on a call.
+    Subclasses are keyword-only dataclasses with a ``prob`` field (the probability that the
+    augmentation fires on a call) and implement :meth:`_transform`, which receives a private copy
+    of the image.
     """
 
-    def __init__(self, probability: float) -> None:
-        check_probability("prob", probability)
-        self.probability = probability
+    prob: float
+
+    def __post_init__(self) -> None:
+        check_probability("prob", self.prob)
 
     @abstractmethod
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
@@ -96,7 +96,7 @@ class IntensityAugmentation(Augmentation):
     ) -> Sample:
         """Augment ``image``; ``boxes``, ``labels`` and ``masks`` are passed through unchanged."""
         check_image(image)
-        if not rnd.chance(self.probability):
+        if not rnd.chance(self.prob):
             return Sample(image, boxes, labels, masks)
         return Sample(self._transform(image.clone()), boxes, labels, masks)
 

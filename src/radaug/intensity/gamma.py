@@ -12,9 +12,12 @@ from radaug.base import IntensityAugmentation, check_probability, check_range
 _EPS = 1e-7
 
 
-@dataclass(frozen=True)
-class GammaConfig:
-    """Configuration of :class:`Gamma`.
+@dataclass(frozen=True, kw_only=True)
+class Gamma(IntensityAugmentation):
+    """Per channel ``((x - min) / (max - min)) ** gamma * (max - min) + min``.
+
+    Optionally inverts the channel around the transform and rescales it to its original mean and
+    standard deviation.
 
     Attributes:
         prob: Probability of applying the augmentation.
@@ -31,30 +34,17 @@ class GammaConfig:
     synchronize_channels: bool = True
 
     def __post_init__(self) -> None:
-        check_probability("prob", self.prob)
+        super().__post_init__()
         check_probability("p_invert", self.p_invert)
         check_probability("p_retain_stats", self.p_retain_stats)
         check_range("gamma_range", self.gamma_range, strictly_above=0.0)
 
-
-class Gamma(IntensityAugmentation):
-    """Per channel ``((x - min) / (max - min)) ** gamma * (max - min) + min``.
-
-    Optionally inverts the channel around the transform and rescales it to its original mean and
-    standard deviation.
-    """
-
-    def __init__(self, config: GammaConfig | None = None) -> None:
-        self.config = config or GammaConfig()
-        super().__init__(self.config.prob)
-
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        cfg = self.config
-        shared = rnd.uniform(*cfg.gamma_range) if cfg.synchronize_channels else None
+        shared = rnd.uniform(*self.gamma_range) if self.synchronize_channels else None
         for c in range(image.shape[0]):
-            invert = rnd.chance(cfg.p_invert)
-            retain = rnd.chance(cfg.p_retain_stats)
-            gamma = shared if shared is not None else rnd.uniform(*cfg.gamma_range)
+            invert = rnd.chance(self.p_invert)
+            retain = rnd.chance(self.p_retain_stats)
+            gamma = shared if shared is not None else rnd.uniform(*self.gamma_range)
             image[c] = _gamma(image[c], gamma, invert, retain)
         return image
 

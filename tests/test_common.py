@@ -3,14 +3,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from radaug import (
-    Compose,
-    GINConfig,
-    PipelineConfig,
-    Zoom,
-    ZoomConfig,
-    build_pipeline,
-)
+from radaug import GIN, Compose, GaussianNoise, Pipeline, Zoom
 from tests.conftest import always_on
 
 ALL = always_on()
@@ -46,9 +39,7 @@ def test_optional_targets(aug, sample) -> None:
 
 
 def test_intensity_leaves_targets_untouched(sample) -> None:
-    from radaug import GaussianNoise, GaussianNoiseConfig
-
-    out = GaussianNoise(GaussianNoiseConfig(prob=1.0)).apply(**sample)
+    out = GaussianNoise(prob=1.0).apply(**sample)
     assert out.boxes is sample["boxes"]
     assert out.labels is sample["labels"]
     assert out.masks is sample["masks"]
@@ -59,17 +50,15 @@ def test_probability_zero_is_identity(sample) -> None:
     import dataclasses
 
     for aug in ALL:
-        cfg = getattr(aug, "config", None)
-        if cfg is None or not hasattr(cfg, "prob"):
-            continue
-        off = type(aug)(dataclasses.replace(cfg, prob=0.0))
-        out = off.apply(**sample)
+        if not hasattr(aug, "prob"):
+            continue  # MinBoxExtent and ChannelDropout have no probability
+        out = dataclasses.replace(aug, prob=0.0).apply(**sample)
         assert torch.equal(out.image, sample["image"])
         assert torch.equal(out.boxes, sample["boxes"])
 
 
 def test_seed_reproducibility(sample) -> None:
-    pipeline = build_pipeline(PipelineConfig(gin=GINConfig(prob=1.0)))
+    pipeline = Pipeline(gin=GIN(prob=1.0))
     torch.manual_seed(123)
     first = pipeline.apply(**sample)
     torch.manual_seed(123)
@@ -79,7 +68,7 @@ def test_seed_reproducibility(sample) -> None:
 
 
 def test_pipeline_keeps_targets_aligned(sample) -> None:
-    pipeline = build_pipeline(PipelineConfig(gin=GINConfig(prob=0.5)))
+    pipeline = Pipeline(gin=GIN(prob=0.5))
     for seed in range(40):
         torch.manual_seed(seed)
         out = pipeline.apply(**sample)
@@ -88,20 +77,30 @@ def test_pipeline_keeps_targets_aligned(sample) -> None:
 
 
 def test_pipeline_structure() -> None:
-    pipeline = build_pipeline()
-    names = [type(t).__name__ for t in pipeline.transforms]
+    pipeline = Pipeline()
+    names = [type(t).__name__ for t in pipeline.steps]
     assert names[:5] == ["Zoom", "Rotation", "Cutout", "MinBoxExtent", "Mirror"]
     assert names[-1] == "ChannelDropout"
     assert len(names) == 14
-    assert len(build_pipeline(PipelineConfig(zoom=None, gin=None)).transforms) == 12
-    sync = build_pipeline(PipelineConfig(synchronize_channels=False))
-    assert not sync.transforms[5].config.synchronize_channels
+    assert len(Pipeline(zoom=None, gin=None).steps) == 12
+    assert Pipeline(zoom=Zoom(prob=0.3)).steps[0].prob == 0.3
+    sync = Pipeline(synchronize_channels=False)
+    assert not sync.steps[5].synchronize_channels  # noise
+    assert Pipeline().steps[5].synchronize_channels
+
+
+def test_parameters_are_keyword_only_and_immutable() -> None:
+    with pytest.raises(TypeError):
+        Zoom(0.5)
+    zoom = Zoom(prob=0.5)
+    with pytest.raises(AttributeError):
+        zoom.prob = 1.0
 
 
 def test_compose_chains() -> None:
     torch.manual_seed(0)
     image = torch.randn(1, 8, 8, 8)
-    out = Compose([Zoom(ZoomConfig(prob=0.0)), Zoom(ZoomConfig(prob=0.0))]).apply(image)
+    out = Compose([Zoom(prob=0.0), Zoom(prob=0.0)]).apply(image)
     assert torch.equal(out.image, image)
 
 
@@ -124,8 +123,8 @@ def test_invalid_targets() -> None:
         Zoom().apply(image, masks=torch.zeros(1, 4, 4, 4))
 
 
-def test_invalid_config() -> None:
+def test_invalid_parameters() -> None:
     with pytest.raises(ValueError):
-        ZoomConfig(prob=1.5)
+        Zoom(prob=1.5)
     with pytest.raises(ValueError):
-        ZoomConfig(min_zoom=2.0, max_zoom=1.0)
+        Zoom(min_zoom=2.0, max_zoom=1.0)
