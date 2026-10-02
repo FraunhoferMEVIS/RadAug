@@ -1,0 +1,154 @@
+"""Random 3D rotation of the image, instance masks and boxes."""
+
+from __future__ import annotations
+
+import itertools
+import math
+from dataclasses import dataclass
+
+import torch
+import torch.nn.functional as F  # noqa: N812
+
+from radaug import _random as rnd
+from radaug._boxes import filter_targets
+from radaug.base import Augmentation, Sample, check_probability, check_range, check_targets
+
+
+@dataclass(frozen=True)
+class RotationConfig:
+    """Configuration of :class:`Rotation`.
+
+    Attributes:
+        prob: Probability of applying the rotation.
+        angle_x: ``(min, max)`` rotation angle in degrees around the x (W) axis.
+        angle_y: ``(min, max)`` rotation angle in degrees around the y (H) axis.
+        angle_z: ``(min, max)`` rotation angle in degrees around the z (D) axis.
+        keep_box_volume: Rescale the axis-aligned box of the rotated corners (about its centre)
+            so that it keeps the volume of the original box.
+        fill_value: Value of voxels rotated in from outside; ``None`` uses the image minimum.
+        min_box_extent: Boxes whose extent is not larger than this (in voxels) along any axis are
+            dropped after the rotation.
+    """
+
+    prob: float = 0.2
+    angle_x: tuple[float, float] = (-15.0, 15.0)
+    angle_y: tuple[float, float] = (-15.0, 15.0)
+    angle_z: tuple[float, float] = (-15.0, 15.0)
+    keep_box_volume: bool = True
+    fill_value: float | None = None
+    min_box_extent: float = 1.0
+
+    def __post_init__(self) -> None:
+        check_probability("prob", self.prob)
+        for name in ("angle_x", "angle_y", "angle_z"):
+            check_range(name, getattr(self, name))
+
+
+class Rotation(Augmentation):
+    """Rotate the volume by independent random angles around the x, y and z axes.
+
+    The rotation is about the volume centre with ``R = Rz @ Ry @ Rx`` acting on ``(x, y, z)``
+    voxel coordinates, so it is a rigid rotation even for non-cubic volumes. The image is
+    resampled bilinearly and masks with nearest neighbour. Box corners are rotated and replaced
+    by their axis-aligned bounding box.
+    """
+
+    def __init__(self, config: RotationConfig | None = None) -> None:
+        self.config = config or RotationConfig()
+
+    def apply(
+        self,
+        image: torch.Tensor,
+        boxes: torch.Tensor | None = None,
+        labels: torch.Tensor | None = None,
+        masks: torch.Tensor | None = None,
+    ) -> Sample:
+        """Rotate the image and update the targets; see :class:`Rotation`."""
+        check_targets(image, boxes, labels, masks)
+        cfg = self.config
+        if not rnd.chance(cfg.prob):
+            return Sample(image, boxes, labels, masks)
+
+        angles = [math.radians(rnd.uniform(*r)) for r in (cfg.angle_x, cfg.angle_y, cfg.angle_z)]
+        rotation = _rotation_matrix(*angles)  # float64, CPU
+        C, D, H, W = image.shape
+        extent_xyz = torch.tensor([W, H, D], dtype=torch.float64)
+
+        # Sampling grid. affine_grid works in normalised coordinates n = (p - c) / s, so the
+        # voxel-space map p_src - c = R^T (p_out - c) becomes S^-1 R^T S in normalised space.
+        half = (extent_xyz - 1).clamp(min=1) / 2
+        linear = rotation.T * half[None, :] / half[:, None]
+        theta = torch.zeros(1, 3, 4, dtype=image.dtype, device=image.device)
+        theta[0, :, :3] = linear.to(image.dtype)
+        grid = F.affine_grid(theta, [1, C, D, H, W], align_corners=True)
+
+        fill = float(image.min().item()) if cfg.fill_value is None else cfg.fill_value
+        out_image = (
+            F.grid_sample(
+                image[None] - fill, grid, mode="bilinear", padding_mode="zeros", align_corners=True
+            )[0]
+            + fill
+        )
+
+        out_masks = masks
+        if masks is not None:
+            sampled = F.grid_sample(
+                masks[None].to(image.dtype), grid, mode="nearest", padding_mode="zeros",
+                align_corners=True,
+            )[0]  # fmt: skip
+            out_masks = (sampled > 0.5).to(masks.dtype)
+
+        if boxes is None:
+            return Sample(out_image, boxes, labels, out_masks)
+
+        new_boxes = _rotate_boxes(boxes, rotation, extent_xyz, cfg.keep_box_volume)
+        keep = ((new_boxes[:, 3:] - new_boxes[:, :3]) > cfg.min_box_extent).all(dim=1)
+        return filter_targets(keep, out_image, new_boxes, labels, out_masks)
+
+
+def _rotation_matrix(ax: float, ay: float, az: float) -> torch.Tensor:
+    """Return ``Rz @ Ry @ Rx`` (float64) for angles in radians."""
+    cx, sx, cy, sy, cz, sz = (
+        math.cos(ax),
+        math.sin(ax),
+        math.cos(ay),
+        math.sin(ay),
+        math.cos(az),
+        math.sin(az),
+    )
+    rx = torch.tensor([[1, 0, 0], [0, cx, -sx], [0, sx, cx]], dtype=torch.float64)
+    ry = torch.tensor([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]], dtype=torch.float64)
+    rz = torch.tensor([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]], dtype=torch.float64)
+    return rz @ ry @ rx
+
+
+def _rotate_boxes(
+    boxes: torch.Tensor,
+    rotation: torch.Tensor,
+    extent_xyz: torch.Tensor,
+    keep_volume: bool,
+) -> torch.Tensor:
+    """Rotate box corners about the volume centre and return their clamped bounding boxes."""
+    rot = rotation.to(dtype=boxes.dtype, device=boxes.device)
+    size = extent_xyz.to(dtype=boxes.dtype, device=boxes.device)
+    center = (size - 1) / 2
+    max_coord = size - 1
+
+    bits = torch.tensor(
+        list(itertools.product((0, 1), repeat=3)), dtype=boxes.dtype, device=boxes.device
+    )  # (8, 3)
+    low, wh = boxes[:, :3], boxes[:, 3:] - boxes[:, :3]
+    corners = low[:, None, :] + bits[None] * wh[:, None, :]  # (N, 8, 3)
+    corners = (corners - center) @ rot.T + center
+
+    new_low = torch.minimum(corners.amin(dim=1).clamp(min=0), max_coord)
+    new_high = torch.minimum(corners.amax(dim=1).clamp(min=0), max_coord)
+    if keep_volume:
+        old_volume = wh.clamp(min=0).prod(dim=1)
+        new_volume = (new_high - new_low).prod(dim=1)
+        scale = ((old_volume + 1e-6) / (new_volume + 1e-6)).clamp(min=0) ** (1 / 3)
+        mid = (new_low + new_high) / 2
+        half = (new_high - new_low) / 2 * scale[:, None]
+        new_low = torch.minimum((mid - half).clamp(min=0), max_coord)
+        new_high = torch.minimum((mid + half).clamp(min=0), max_coord)
+    return torch.cat([new_low, new_high], dim=1)

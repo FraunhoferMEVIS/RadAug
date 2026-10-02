@@ -1,0 +1,65 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "radaug"
+version = "0.1.0"
+description = "Data augmentations for 3D medical image segmentation and object detection that run on CPU and GPU."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.1"]
+keywords = ["medical imaging", "data augmentation", "3d", "pytorch", "object detection"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = ["numpy", "pytest>=8", "ruff", "ty"]  # numpy only silences torch's import-time warning
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/radaug"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812",  # conflicts with the formatter
+    "D10",     # missing docstrings are tolerated for dunder / private helpers
+    "FBT001",  # boolean positional args are fine for small config helpers
+    "FBT002",
+    "FBT003",
+    "ERA001",
+    "PLR2004",
+    "S101",
+    "S311",
+    "PLR0913",
+    "N806",    # uppercase C, D, H, W are the conventional axis names
+    "N803",
+    "CPY001",  # no copyright headers
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.flake8-annotations]
+mypy-init-return = true
+
+[tool.ruff.lint.isort]
+required-imports = ["from __future__ import annotations"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "D", "SLF001", "INP001", "PT011", "ARG005", "PLC0415"]
+
+[tool.ty.src]
+include = ["src"]
