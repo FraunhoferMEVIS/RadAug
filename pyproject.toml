@@ -16,7 +16,7 @@ classifiers = [
 ]
 
 [dependency-groups]
-dev = ["numpy", "pytest>=8", "ruff", "ty"]  # numpy only silences torch's import-time warning
+dev = ["matplotlib", "numpy", "pytest>=8", "ruff", "ty"]  # matplotlib: scripts/ only; numpy: silences torch warning
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/radaug"]
@@ -59,6 +59,7 @@ mypy-init-return = true
 required-imports = ["from __future__ import annotations"]
 
 [tool.ruff.lint.per-file-ignores]
+"scripts/**" = ["T201", "INP001", "D103", "PLR0914", "PLR0915", "PLR0917", "C901", "S101"]
 "tests/**" = ["ANN", "D", "SLF001", "INP001", "PT011", "ARG005", "PLC0415"]
 
 [tool.ty.src]

@@ -56,6 +56,20 @@ Notes:
 * `Cutout` guards against zero-sized cutouts on very small volumes.
 * Patch extraction and centre cropping are not included.
 
+## Visual sanity check
+
+`scripts/visualize_augmentations.py` writes one PNG per augmentation (and one for the default
+pipeline) to `augmentation_samples/`. It augments a synthetic two-channel phantom (lesions with boxes
+and masks, an L-shaped orientation marker) several times with probability 1. Each row shows four
+axial slices, a coronal and a sagittal slice with the boxes and mask contours overlaid, plus the
+intensity histogram against the original; the number of kept boxes is in the row label.
+
+```bash
+uv run scripts/visualize_augmentations.py                       # all augmentations
+uv run scripts/visualize_augmentations.py --only zoom rotation --samples 6 --seed 1
+uv run scripts/visualize_augmentations.py --device cuda         # run the augmentations on the GPU
+```
+
 ## Development
 
 ```bash
