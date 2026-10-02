@@ -16,8 +16,7 @@ class GaussianNoise(IntensityAugmentation):
 
     Attributes:
         prob: Probability of applying the noise.
-        sigma_range: ``(min, max)`` range of the noise standard deviation (RadYOLO calls it
-            ``variance``, but it is used as a standard deviation).
+        sigma_range: ``(min, max)`` range of the noise standard deviation.
         synchronize_channels: Share sigma and the noise volume across channels.
     """
 

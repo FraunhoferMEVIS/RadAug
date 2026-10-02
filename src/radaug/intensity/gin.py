@@ -21,7 +21,7 @@ class GIN(IntensityAugmentation):
     the input by a random ``alpha`` and rescaled to the Frobenius norm of the input.
 
     Attributes:
-        prob: Probability of applying the augmentation (RadYOLO disables it by default).
+        prob: Probability of applying the augmentation (disabled by default).
         layers: Number of convolution layers (>= 1).
         channels: Width of the hidden layers (>= 1).
         p_kernel_size_one: Probability that a layer uses a 1x1x1 instead of a 3x3x3 kernel.

@@ -1,4 +1,4 @@
-"""The full augmentation pipeline with RadYOLO's order and default parameters."""
+"""The full augmentation pipeline with a fixed order and default parameters."""
 
 from __future__ import annotations
 
@@ -31,10 +31,10 @@ else:
 
 @dataclass(frozen=True, kw_only=True)
 class Pipeline(Augmentation):
-    """RadYOLO's augmentation pipeline; pass ``None`` for a step to drop it.
+    """The default augmentation pipeline; pass ``None`` for a step to drop it.
 
-    Each step defaults to the augmentation with RadYOLO's ``config.yaml`` parameters (note that GIN
-    is disabled with ``prob=0`` and channel dropout is a no-op without probabilities), e.g.
+    Each step defaults to the augmentation with its default parameters (note that GIN is disabled
+    with ``prob=0`` and channel dropout is a no-op without probabilities), e.g.
     ``Pipeline(zoom=Zoom(prob=0.3), rotation=None, gin=GIN(prob=0.2))``.
 
     Order: zoom, rotation, cutout, min box extent, mirror (geometric); noise, blur, multiplicative
@@ -43,7 +43,7 @@ class Pipeline(Augmentation):
 
     Attributes:
         synchronize_channels: If not ``None``, overrides ``synchronize_channels`` of all intensity
-            steps that have it (RadYOLO: ``not do_intensity_augmentations_per_channel``).
+            steps that have it.
     """
 
     zoom: Zoom | None = field(default_factory=Zoom)
