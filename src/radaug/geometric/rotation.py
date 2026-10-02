@@ -62,16 +62,14 @@ class Rotation(Augmentation):
 
         angles = [math.radians(rnd.uniform(*r)) for r in (self.angle_x, self.angle_y, self.angle_z)]
         rotation = _rotation_matrix(*angles)  # float64, CPU
-        C, D, H, W = image.shape
+        _, D, H, W = image.shape
         extent_xyz = torch.tensor([W, H, D], dtype=torch.float64)
 
-        # Sampling grid. affine_grid works in normalised coordinates n = (p - c) / s, so the
-        # voxel-space map p_src - c = R^T (p_out - c) becomes S^-1 R^T S in normalised space.
+        # Sampling grid in normalised coordinates n = (p - c) / s: the voxel-space map
+        # p_src - c = R^T (p_out - c) becomes S^-1 R^T S there.
         half = (extent_xyz - 1).clamp(min=1) / 2
         linear = rotation.T * half[None, :] / half[:, None]
-        theta = torch.zeros(1, 3, 4, dtype=image.dtype, device=image.device)
-        theta[0, :, :3] = linear.to(image.dtype)
-        grid = F.affine_grid(theta, [1, C, D, H, W], align_corners=True)
+        grid = _sampling_grid(linear.tolist(), (D, H, W), image.dtype, image.device)
 
         # Constant fill by shifting the image so that the fill value becomes 0 (the padding value
         # of grid_sample). The input is used as scratch space: it is shifted in place and is not
@@ -101,6 +99,29 @@ class Rotation(Augmentation):
         new_boxes = _rotate_boxes(boxes, rotation, extent_xyz, self.keep_box_volume)
         keep = ((new_boxes[:, 3:] - new_boxes[:, :3]) > self.min_box_extent).all(dim=1)
         return filter_targets(keep, out_image, new_boxes, labels, out_masks)
+
+
+def _sampling_grid(
+    matrix: list[list[float]], shape: tuple[int, int, int], dtype: torch.dtype, device: torch.device
+) -> torch.Tensor:
+    """Equivalent of ``F.affine_grid(matrix, align_corners=True)``, but faster and more accurate.
+
+    ``grid[0, d, h, w] = matrix @ (x_w, y_h, z_d)`` is computed in float32 as a broadcast sum of
+    three short vectors and only then stored in ``dtype``. Building it with ``affine_grid`` directly
+    in half precision is slower and roughly twice as inaccurate; ``grid_sample`` requires the grid
+    to have the image dtype.
+    """
+
+    def axis(n: int) -> torch.Tensor:  # normalised voxel coordinates, 0 for a single voxel
+        return torch.linspace(-1, 1, n, device=device) if n > 1 else torch.zeros(1, device=device)
+
+    D, H, W = shape
+    x, y, z = axis(W), axis(H), axis(D)
+    grid = torch.empty(1, D, H, W, 3, dtype=dtype, device=device)
+    for i, (mx, my, mz) in enumerate(matrix):
+        in_plane = (mx * x)[None, :] + (my * y)[:, None]  # (H, W)
+        grid[0, ..., i] = in_plane[None] + (mz * z)[:, None, None]
+    return grid
 
 
 def _rotation_matrix(ax: float, ay: float, az: float) -> torch.Tensor:

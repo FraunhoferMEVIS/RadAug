@@ -77,8 +77,8 @@ class Data:
     segmentation: torch.Tensor
 
 
-def make_data(size: int, channels: int, instances: int, seed: int) -> Data:
-    inputs = make_inputs(size, channels, instances, seed)
+def make_data(size: int, channels: int, instances: int, seed: int, dtype: str) -> Data:
+    inputs = make_inputs(size, channels, instances, seed, getattr(torch, dtype))
     segmentation = torch.zeros(1, size, size, size, dtype=torch.int8)
     for i, mask in enumerate(inputs.masks):
         segmentation[0][mask.bool()] = i + 1
@@ -209,7 +209,9 @@ def main() -> None:
         library_version=version("batchgeneratorsv2"),
         devices=[torch.device("cpu")],
         csv_name=lambda _device: "benchmark_batchgeneratorsv2_cpu.csv",
-        make_data=lambda size, _device: make_data(size, args.channels, args.instances, args.seed),
+        make_data=lambda size, _device: make_data(
+            size, args.channels, args.instances, args.seed, args.dtype
+        ),
         make_runners=make_runners,
     )
 

@@ -187,3 +187,16 @@ def test_invalid_parameters() -> None:
         Zoom(prob=1.5)
     with pytest.raises(ValueError):
         Zoom(min_zoom=2.0, max_zoom=1.0)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=["float16", "bfloat16"])
+@pytest.mark.parametrize("aug", ALL, ids=IDS)
+def test_half_precision_is_respected(aug, dtype, sample) -> None:
+    """The image keeps its (half precision) dtype and stays finite; masks keep theirs too."""
+    current = clone_sample(sample)
+    current["image"] = current["image"].to(dtype)
+    out = aug.apply(**current)
+    assert out.image.dtype == dtype
+    assert torch.isfinite(out.image.float()).all()
+    assert out.masks.dtype == sample["masks"].dtype
+    assert out.boxes.dtype == sample["boxes"].dtype  # targets stay float32 whatever the image dtype

@@ -117,7 +117,13 @@ class Zoom(Augmentation):
 
 def _resize(tensor: torch.Tensor, factors: tuple[float, ...], mode: str) -> torch.Tensor:
     """Resize ``(K, D, H, W)`` by per-axis ``factors``; output size is ``floor(size * factor)``."""
-    source = tensor if tensor.is_floating_point() else tensor.float()
+    nearest = mode == "nearest-exact"
+    if tensor.is_floating_point() or (nearest and tensor.dtype == torch.uint8):
+        source = tensor  # uint8 masks are resized natively, without a float copy
+    elif nearest and tensor.dtype == torch.bool:  # bool is not supported by the kernels
+        source = tensor.view(torch.uint8)
+    else:
+        source = tensor.float()
     kwargs = {"align_corners": False} if mode == "trilinear" else {}
     return F.interpolate(
         source[None], scale_factor=factors, mode=mode, recompute_scale_factor=False, **kwargs

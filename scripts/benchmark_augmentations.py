@@ -128,7 +128,9 @@ def main() -> None:
         parser.error("no usable device")
 
     def make_data(size: int, device: torch.device) -> Sample:
-        inputs = make_inputs(size, args.channels, args.instances, args.seed)
+        inputs = make_inputs(
+            size, args.channels, args.instances, args.seed, getattr(torch, args.dtype)
+        )
         return Sample(*(tensor.to(device) for tensor in inputs))
 
     def make_runners(sample: Sample) -> dict[str, Runner]:

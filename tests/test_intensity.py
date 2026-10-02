@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 import torch
+import torch.nn.functional as F  # noqa: N812
 
 from radaug import (
     GIN,
@@ -14,6 +15,7 @@ from radaug import (
     LowResolution,
     MultiplicativeBrightness,
 )
+from radaug.intensity.blur import _blur_conv1d, _kernel
 
 
 @pytest.fixture
@@ -159,3 +161,46 @@ def test_channel_dropout_validation(device) -> None:
     assert torch.equal(ChannelDropout().apply(image.clone()).image, image)  # disabled
     with pytest.raises(ValueError):
         ChannelDropout(probabilities=(0.5,)).apply(image)
+
+
+@pytest.mark.parametrize("shape", [(15, 17, 19), (6, 5, 4), (2, 3, 9)])
+@pytest.mark.parametrize("sigmas", [(0.5, 1.0, 0.8), (2.5, 0.6, 2.0)])
+def test_blur_matches_conv3d(shape, sigmas, device) -> None:
+    """Equals a zero-padded separable conv3d, also if the kernel is longer than the volume."""
+    torch.manual_seed(0)
+    x = torch.randn(*shape, device=device)
+    kernels = [_kernel(s, device) for s in sigmas]
+    reference = x[None, None]
+    for axis, kernel in enumerate(kernels):
+        shape5 = [1, 1, 1, 1, 1]
+        shape5[2 + axis] = kernel.numel()
+        padding = [0, 0, 0]
+        padding[axis] = (kernel.numel() - 1) // 2
+        reference = F.conv3d(reference, kernel.view(shape5), padding=tuple(padding))
+    assert torch.allclose(
+        _blur_conv1d(x, kernels), reference[0, 0], atol=2e-3
+    )  # atol: TF32 on GPUs
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16], ids=["float16", "bfloat16"])
+def test_blur_half_precision_is_close_to_float32(dtype, device) -> None:
+    torch.manual_seed(0)
+    x = torch.randn(2, 20, 22, 24, device=device)
+    kernels_seed = 3
+    torch.manual_seed(kernels_seed)
+    reference = GaussianBlur(prob=1.0).apply(x.clone()).image
+    torch.manual_seed(kernels_seed)
+    half = GaussianBlur(prob=1.0).apply(x.to(dtype)).image
+    assert half.dtype == dtype
+    assert torch.allclose(half.float(), reference, atol=5e-2)
+
+
+@pytest.mark.parametrize("synchronize", [True, False])
+def test_gin_norm_does_not_overflow_in_half_precision(synchronize, device) -> None:
+    """The Frobenius norm of this channel (~1e5) exceeds the float16 maximum of 65504."""
+    torch.manual_seed(0)
+    image = (1500 + 10 * torch.randn(1, 16, 16, 16, device=device)).half()
+    assert torch.linalg.vector_norm(image.float()) > 65504
+    out = GIN(prob=1.0, synchronize_channels=synchronize).apply(image).image
+    assert out.dtype == torch.float16
+    assert torch.isfinite(out.float()).all()

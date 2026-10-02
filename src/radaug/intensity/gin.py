@@ -75,7 +75,8 @@ def _apply_net(net: _Net, channel: torch.Tensor) -> None:
         out = F.conv3d(out, weight, bias, padding=weight.shape[-1] // 2)
         if i < len(layers) - 1:
             out = F.leaky_relu_(out)  # in place on the fresh convolution output
-    norm_in = torch.linalg.vector_norm(source)
+    # Frobenius norms accumulate in float32: in half precision they overflow above 65504.
+    norm_in = torch.linalg.vector_norm(source, dtype=torch.float32)
     out.mul_(1 - alpha).add_(source, alpha=alpha)  # alpha * input + (1 - alpha) * network
-    out.mul_(norm_in / (torch.linalg.vector_norm(out) + 1e-6))
+    out.mul_(norm_in / (torch.linalg.vector_norm(out, dtype=torch.float32) + 1e-6))
     channel.copy_(out[0, 0])

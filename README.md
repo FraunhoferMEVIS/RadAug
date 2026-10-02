@@ -36,6 +36,19 @@ first if you need the original.
 | `Zoom`, `Mirror` | return new image and mask tensors (the output size differs / a flip cannot be done in place) |
 | boxes | updated in place by `Mirror` and `MinBoxExtent`; instances dropped by a filter produce new tensors |
 
+### Half precision
+
+Images may be `float16` or `bfloat16`: every augmentation keeps the image dtype (masks stay integer,
+boxes stay float32) and computes in it, so the memory traffic is halved. Where half precision would
+be unsafe the computation is done carefully: GIN accumulates its norms in float32 (a half norm
+overflows above 65504), the rotation grid is built in float32 before it is cast, and integer masks
+are resampled natively instead of through float32.
+
+The speed-up is a **GPU effect**: PyTorch's CPU kernels for half precision are usually much slower
+than float32 (few CPUs have native fp16 support), so use float32 on the CPU. Measured on an RTX 4070
+Ti at 256³ (2 channels, 4 masks), float16 versus float32: the common pipeline is 1.7× faster with
+half the peak memory; individual augmentations gain 1.3–5.8× (gamma 5.8×, noise 3.7×, GIN 2.2×).
+
 ## Usage
 
 ```python
@@ -91,12 +104,15 @@ uv run scripts/visualize_augmentations.py --device cuda         # run the augmen
 and two pipelines on random multi-channel volumes with boxes and masks, on CPU and GPU. For each
 device and volume size it writes the mean and standard deviation of the execution time to
 `benchmark_results/benchmark_cpu.csv` and `benchmark_gpu.csv` (plus `metadata_radaug.json` with the
-environment). Out-of-memory errors are recorded in the `status` column.
+environment, including the CPU and the RAM: size, type, speed and modules where the OS exposes them).
+Out-of-memory errors are recorded in the `status` column. `--dtype float16` (or `bfloat16`) runs the
+benchmark with half-precision images; the dtype is a column in the CSV.
 
 ```bash
 uv run scripts/benchmark_augmentations.py                              # 128^3, 256^3, 384^3 on CPU and GPU
 uv run scripts/benchmark_augmentations.py --sizes 128 256 --repeats 5 --devices cuda
 uv run scripts/benchmark_augmentations.py --per-channel                # also the unsynchronised variants
+uv run scripts/benchmark_augmentations.py --devices cuda --dtype float16  # half precision (GPU)
 ```
 
 `scripts/benchmark_batchgeneratorsv2.py` is the CPU counterpart for

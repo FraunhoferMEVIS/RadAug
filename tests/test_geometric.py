@@ -200,3 +200,30 @@ def test_rotation_chunks_masks_consistently(device) -> None:
     for i in range(len(masks)):
         alone = aug.apply(image.clone(), masks=masks[i : i + 1].clone()).masks
         assert torch.equal(together[i : i + 1], alone), i
+
+
+@pytest.mark.parametrize("dtype", [torch.uint8, torch.bool, torch.int8, torch.float32])
+def test_zoom_supports_all_mask_dtypes(dtype, device) -> None:
+    image = torch.randn(1, 12, 14, 16, device=device)
+    masks = _many_masks(device, n=5).to(dtype)
+    torch.manual_seed(2)
+    out = Zoom(prob=1.0).apply(image.clone(), masks=masks.clone()).masks
+    assert out.dtype == dtype
+    torch.manual_seed(2)
+    reference = Zoom(prob=1.0).apply(image.clone(), masks=_many_masks(device, n=5).float()).masks
+    assert torch.equal(out.float(), reference)
+
+
+@pytest.mark.filterwarnings("ignore:Since version 1.3.0, affine_grid")  # unit-size grids
+@pytest.mark.parametrize("shape", [(5, 7, 9), (1, 6, 4), (8, 1, 1), (12, 10, 11)])
+def test_sampling_grid_equals_affine_grid(shape, device) -> None:
+    from radaug.geometric.rotation import _sampling_grid
+
+    torch.manual_seed(0)
+    matrix = torch.randn(3, 3)
+    theta = torch.zeros(1, 3, 4, device=device)
+    theta[0, :, :3] = matrix
+    reference = torch.nn.functional.affine_grid(theta, [1, 1, *shape], align_corners=True)
+    grid = _sampling_grid(matrix.tolist(), shape, torch.float32, device)
+    assert torch.allclose(grid, reference, atol=1e-6)
+    assert _sampling_grid(matrix.tolist(), shape, torch.float16, device).dtype == torch.float16
