@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -98,6 +99,10 @@ def make_phantom(device: torch.device) -> Sample:
 
     generator = torch.Generator().manual_seed(0)
     image = torch.stack([ch0, ch1]) + 0.02 * torch.randn(2, D, H, W, generator=generator)
+    # z-score per channel: the default parameters (e.g. noise sigma, brightness shifts) assume
+    # roughly unit-variance input.
+    mean, std = image.mean(dim=(1, 2, 3), keepdim=True), image.std(dim=(1, 2, 3), keepdim=True)
+    image = (image - mean) / std
 
     boxes = []
     for mask in masks:
@@ -137,6 +142,7 @@ class Spec:
     augmentation: Augmentation
     channels: tuple[int, ...] = (0,)
     prepare: Callable[[Sample], Sample] | None = None
+    title: str | None = None  # defaults to repr(augmentation)
 
 
 def build_specs() -> list[Spec]:
@@ -161,6 +167,7 @@ def build_specs() -> list[Spec]:
             "pipeline",
             Pipeline(gin=GIN(prob=0.3), channel_dropout=ChannelDropout(probabilities=(0.1, 0.1))),
             both,
+            title="Pipeline with default parameters (GIN prob 0.3, channel dropout 0.1)",
         ),
     ]
 
@@ -236,7 +243,8 @@ def render(
     views += [("coronal", int(CORONAL_FRACTION * H)), ("sagittal", int(SAGITTAL_FRACTION * W))]
 
     n_rows = len(rows) * len(spec.channels)
-    header = 0.6  # inches reserved for the title
+    title = textwrap.fill(spec.title or repr(spec.augmentation), width=170)
+    header = 0.55 + 0.14 * title.count("\n")  # inches reserved for the title
     fig, axes = plt.subplots(
         n_rows,
         len(views) + 1,
@@ -247,7 +255,7 @@ def render(
     fig.subplots_adjust(
         left=0.1, right=0.99, top=1 - header / (1.85 * n_rows + header), bottom=0.02
     )
-    fig.suptitle(repr(spec.augmentation), fontsize=7, y=0.995, wrap=True)
+    fig.suptitle(title, fontsize=7, y=0.998, va="top")
 
     original_image = _to_numpy(sample.image)
     assert original_image is not None
