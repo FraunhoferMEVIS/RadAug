@@ -16,7 +16,9 @@ classifiers = [
 ]
 
 [dependency-groups]
-dev = ["matplotlib", "numpy", "pytest>=8", "ruff", "ty"]  # matplotlib: scripts/ only; numpy: silences torch warning
+dev = ["matplotlib", "numpy", "pytest>=8", "ruff", "ty"]
+# Reference library for scripts/benchmark_batchgeneratorsv2.py; install with `--group compare`.
+compare = ["batchgeneratorsv2"]
 
 # uv only: install the CUDA 13.0 build of torch on Windows and Linux (the default PyPI wheel on
 # Windows is CPU-only). macOS falls back to PyPI. Ignored by pip and by users of the package.
