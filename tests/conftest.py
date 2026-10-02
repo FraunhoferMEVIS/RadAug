@@ -26,6 +26,11 @@ if TYPE_CHECKING:
     from radaug.base import Augmentation
 
 
+def clone_sample(sample: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """Deep copy of a sample dict (augmentations work in place)."""
+    return {key: value.clone() for key, value in sample.items()}
+
+
 @pytest.fixture(
     params=[
         "cpu",

@@ -11,14 +11,18 @@ import torch.nn.functional as F  # noqa: N812
 from radaug import _random as rnd
 from radaug.base import IntensityAugmentation, check_probability
 
+_Net = tuple[list[tuple[torch.Tensor, torch.Tensor]], float]  # ((weight, bias) per layer, alpha)
+
 
 @dataclass(frozen=True, kw_only=True)
 class GIN(IntensityAugmentation):
-    """Pass the image through a freshly randomised conv net and blend with the input.
+    """Pass the image through a freshly randomised conv net and blend with the input (in place).
 
     Weights and biases are drawn from ``N(0, 1)`` on each call. Per layer, a 1x1x1 or 3x3x3 kernel
     is picked; leaky ReLU follows every layer but the last. The output is blended with the input by
     a random ``alpha`` and each channel is rescaled to the Frobenius norm of the input channel.
+    The network is applied channel by channel and the result is written back into the image, so
+    the temporary memory is that of one channel (times the hidden width).
 
     Attributes:
         prob: Probability of applying the augmentation (disabled by default).
@@ -45,27 +49,33 @@ class GIN(IntensityAugmentation):
 
     @torch.no_grad()
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        if self.synchronize_channels:
-            return self._random_net(image[:, None])[:, 0]
+        shared = self._draw_net(image) if self.synchronize_channels else None
         for c in range(image.shape[0]):
-            image[c] = self._random_net(image[c][None, None])[0, 0]
+            _apply_net(shared or self._draw_net(image), image[c])
         return image
 
-    def _random_net(self, x: torch.Tensor) -> torch.Tensor:
-        """Run one freshly drawn network on ``x`` ``(B, 1, D, H, W)`` (all of ``B`` share it)."""
+    def _draw_net(self, like: torch.Tensor) -> _Net:
+        """Draw the random weights, kernel sizes and blend factor ``alpha`` of one network."""
         dims = [1] + [self.channels] * (self.layers - 1) + [1]
-        out = x
-        for i, (n_in, n_out) in enumerate(itertools.pairwise(dims)):
+        layers = []
+        for n_in, n_out in itertools.pairwise(dims):
             k = 1 if rnd.chance(self.p_kernel_size_one) else 3
-            weight = torch.randn(n_out, n_in, k, k, k, dtype=x.dtype, device=x.device)
-            bias = torch.randn(n_out, dtype=x.dtype, device=x.device)
-            out = F.conv3d(out, weight, bias, padding=k // 2)
-            if i < self.layers - 1:
-                out = F.leaky_relu(out)
-        alpha = rnd.uniform(0.0, 1.0)
-        mixed = alpha * x + (1 - alpha) * out
-        dims_all = (1, 2, 3, 4)
-        scale = torch.linalg.vector_norm(x, dim=dims_all, keepdim=True) / (
-            torch.linalg.vector_norm(mixed, dim=dims_all, keepdim=True) + 1e-6
-        )
-        return mixed * scale
+            weight = torch.randn(n_out, n_in, k, k, k, dtype=like.dtype, device=like.device)
+            bias = torch.randn(n_out, dtype=like.dtype, device=like.device)
+            layers.append((weight, bias))
+        return layers, rnd.uniform(0.0, 1.0)
+
+
+def _apply_net(net: _Net, channel: torch.Tensor) -> None:
+    """Replace the channel ``(D, H, W)`` by the blended, norm-preserving network output."""
+    layers, alpha = net
+    source = channel[None, None]
+    out = source
+    for i, (weight, bias) in enumerate(layers):
+        out = F.conv3d(out, weight, bias, padding=weight.shape[-1] // 2)
+        if i < len(layers) - 1:
+            out = F.leaky_relu_(out)  # in place on the fresh convolution output
+    norm_in = torch.linalg.vector_norm(source)
+    out.mul_(1 - alpha).add_(source, alpha=alpha)  # alpha * input + (1 - alpha) * network
+    out.mul_(norm_in / (torch.linalg.vector_norm(out) + 1e-6))
+    channel.copy_(out[0, 0])

@@ -11,7 +11,7 @@ from radaug.base import Augmentation, Sample, check_image, check_probability
 
 @dataclass(frozen=True, kw_only=True)
 class ChannelDropout(Augmentation):
-    """Replace at most one channel by a constant.
+    """Replace at most one channel by a constant (in place).
 
     Each channel is sampled with its probability; if several trigger, one is picked with
     probability proportional to its drop probability. The per channel probabilities are the only
@@ -52,6 +52,5 @@ class ChannelDropout(Augmentation):
             return Sample(image, boxes, labels, masks)
         weights = probs[triggered]
         chosen = int(triggered[torch.multinomial(weights / weights.sum(), 1)].item())
-        out = image.clone()
-        out[chosen] = out[chosen].mean() if self.use_mean else self.fill_value
-        return Sample(out, boxes, labels, masks)
+        image[chosen] = image[chosen].mean() if self.use_mean else self.fill_value
+        return Sample(image, boxes, labels, masks)

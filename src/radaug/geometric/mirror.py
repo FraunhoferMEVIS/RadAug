@@ -17,6 +17,9 @@ _AXES = {"x": (3, 0), "y": (2, 1), "z": (1, 2)}
 class Mirror(Augmentation):
     """Flip image, masks and boxes along a random subset of the enabled axes.
 
+    The flipped image and masks are new tensors (a flip cannot be done in place); the boxes are
+    updated in place.
+
     Attributes:
         prob: Probability of mirroring at all.
         axes: Axes (``"x"``, ``"y"``, ``"z"``) that may be flipped.
@@ -54,12 +57,11 @@ class Mirror(Augmentation):
         dims = [_AXES[axis][0] for axis in flipped]
         out_image = torch.flip(image, dims)
         out_masks = torch.flip(masks, dims) if masks is not None else None
-        out_boxes = boxes
-        if boxes is not None:
-            out_boxes = boxes.clone()
+        if boxes is not None:  # (tiny) boxes are updated in place
             for axis in flipped:
                 dim, col = _AXES[axis]
                 length = image.shape[dim]
-                out_boxes[:, col] = length - boxes[:, col + 3]
-                out_boxes[:, col + 3] = length - boxes[:, col]
-        return Sample(out_image, out_boxes, labels, out_masks)
+                low, high = length - boxes[:, col + 3], length - boxes[:, col]
+                boxes[:, col] = low
+                boxes[:, col + 3] = high
+        return Sample(out_image, boxes, labels, out_masks)

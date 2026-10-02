@@ -16,6 +16,9 @@ from radaug.base import IntensityAugmentation, check_range
 class GaussianBlur(IntensityAugmentation):
     """Blur with an anisotropic Gaussian (independent sigma per axis, zero padding at borders).
 
+    The result is written back into the image channel by channel, so only about two channels of
+    temporary memory are needed.
+
     Attributes:
         prob: Probability of applying the blur.
         sigma_range: ``(min, max)`` range (voxels, > 0) from which a sigma is drawn per axis.
@@ -31,13 +34,15 @@ class GaussianBlur(IntensityAugmentation):
         check_range("sigma_range", self.sigma_range, strictly_above=0.0)
 
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        if self.synchronize_channels:
-            sigmas = [rnd.uniform(*self.sigma_range) for _ in range(3)]
-            return _blur(image[:, None], sigmas)[:, 0]
+        kernels = self._draw_kernels(image) if self.synchronize_channels else None
         for c in range(image.shape[0]):
-            sigmas = [rnd.uniform(*self.sigma_range) for _ in range(3)]
-            image[c] = _blur(image[c][None, None], sigmas)[0, 0]
+            channel_kernels = kernels or self._draw_kernels(image)
+            image[c].copy_(_blur(image[c][None, None], channel_kernels)[0, 0])
         return image
+
+    def _draw_kernels(self, like: torch.Tensor) -> list[torch.Tensor]:
+        """One 1D Gaussian kernel per axis (D, H, W) with randomly drawn sigmas."""
+        return [_kernel(rnd.uniform(*self.sigma_range), like) for _ in range(3)]
 
 
 def _kernel(sigma: float, like: torch.Tensor) -> torch.Tensor:
@@ -48,10 +53,9 @@ def _kernel(sigma: float, like: torch.Tensor) -> torch.Tensor:
     return kernel / kernel.sum()
 
 
-def _blur(x: torch.Tensor, sigmas: list[float]) -> torch.Tensor:
-    """Blur ``(B, 1, D, H, W)`` with per-axis (D, H, W) sigmas using three 1D convolutions."""
-    for axis, sigma in enumerate(sigmas):
-        kernel = _kernel(sigma, x)
+def _blur(x: torch.Tensor, kernels: list[torch.Tensor]) -> torch.Tensor:
+    """Blur ``(B, 1, D, H, W)`` with one 1D kernel per axis (D, H, W) using three convolutions."""
+    for axis, kernel in enumerate(kernels):
         shape = [1, 1, 1, 1, 1]
         shape[2 + axis] = kernel.numel()
         padding = [0, 0, 0]

@@ -15,6 +15,9 @@ from radaug.base import IntensityAugmentation, check_range
 class LowResolution(IntensityAugmentation):
     """Downsample each axis by a random factor (nearest) and upsample back (trilinear).
 
+    The result is written back into the image channel by channel, which limits the temporary
+    memory to one channel.
+
     Attributes:
         prob: Probability of applying the augmentation.
         scale_range: ``(min, max)`` range (within (0, 1]) of the per-axis downsampling factor.
@@ -39,10 +42,9 @@ class LowResolution(IntensityAugmentation):
             scales = [rnd.uniform(*self.scale_range) for _ in range(3)]
             return tuple(max(1, round(n * s)) for n, s in zip(original, scales, strict=True))
 
-        if self.synchronize_channels:
-            return _resample(image[None], draw(), original)[0]
+        shared = draw() if self.synchronize_channels else None
         for c in range(image.shape[0]):
-            image[c] = _resample(image[c][None, None], draw(), original)[0, 0]
+            image[c].copy_(_resample(image[c][None, None], shared or draw(), original)[0, 0])
         return image
 
 

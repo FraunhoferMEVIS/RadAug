@@ -10,6 +10,7 @@ from radaug import (
     Rotation,
     Zoom,
 )
+from tests.conftest import clone_sample
 
 
 @pytest.fixture
@@ -64,11 +65,19 @@ def test_zoom_in_crops_and_drops_boxes(patched) -> None:
 
 
 def test_rotation_zero_angle_is_identity(sample) -> None:
+    expected = clone_sample(sample)
     aug = Rotation(prob=1.0, angle_x=(0, 0), angle_y=(0, 0), angle_z=(0, 0))
     out = aug.apply(**sample)
-    assert torch.allclose(out.image, sample["image"], atol=1e-5)
-    assert torch.allclose(out.boxes, sample["boxes"])
-    assert torch.equal(out.masks, sample["masks"])
+    assert torch.allclose(out.image, expected["image"], atol=1e-5)
+    assert torch.allclose(out.boxes, expected["boxes"])
+    assert torch.equal(out.masks, expected["masks"])
+
+
+def test_rotation_masks_are_rotated_in_place(sample) -> None:
+    masks = sample["masks"]
+    out = Rotation(prob=1.0, angle_z=(30, 30)).apply(**sample)
+    assert out.masks.data_ptr() == masks.data_ptr()
+    assert out.masks.dtype == torch.uint8
 
 
 def test_rotation_is_consistent_for_non_cubic_volumes(device) -> None:
@@ -150,7 +159,7 @@ def test_cutout_removes_covered_boxes(patched) -> None:
     assert out.labels.tolist() == [2]
     assert out.masks.shape[0] == 1
     assert (out.image[:, 4:, 4:, 4:] == 5.0).all()
-    assert image[0, 4, 4, 4] == 0.0  # input untouched
+    assert out.image is image  # filled in place
 
 
 def test_cutout_tiny_volume_does_not_crash() -> None:
@@ -162,3 +171,32 @@ def test_min_box_extent_grows_thin_boxes() -> None:
     boxes = torch.tensor([[2.0, 2, 2, 2, 5, 9], [0.0, 0, 0, 4, 4, 4]])
     out = MinBoxExtent().apply(torch.zeros(1, 10, 10, 10), boxes)
     assert torch.allclose(out.boxes, torch.tensor([[1.5, 2, 2, 2.5, 5, 9], [0.0, 0, 0, 4, 4, 4]]))
+
+
+def _many_masks(device, n=9):
+    """More masks than MASK_CHUNK, so that resampling takes several chunks."""
+    masks = torch.zeros(n, 12, 14, 16, dtype=torch.uint8, device=device)
+    for i in range(n):
+        masks[i, i % 6 : i % 6 + 4, 2 : 2 + i % 5 + 3, 3:9] = 1
+    return masks
+
+
+def test_zoom_chunks_masks_consistently(device) -> None:
+    image = torch.randn(1, 12, 14, 16, device=device)
+    masks = _many_masks(device)
+    torch.manual_seed(5)
+    together = Zoom(prob=1.0).apply(image.clone(), masks=masks.clone()).masks
+    for i in range(len(masks)):
+        torch.manual_seed(5)  # same zoom factors and crop for every mask
+        alone = Zoom(prob=1.0).apply(image.clone(), masks=masks[i : i + 1].clone()).masks
+        assert torch.equal(together[i : i + 1], alone), i
+
+
+def test_rotation_chunks_masks_consistently(device) -> None:
+    image = torch.randn(1, 12, 14, 16, device=device)
+    masks = _many_masks(device)
+    aug = Rotation(prob=1.0, angle_z=(20, 20), angle_x=(0, 0), angle_y=(0, 0))
+    together = aug.apply(image.clone(), masks=masks.clone()).masks
+    for i in range(len(masks)):
+        alone = aug.apply(image.clone(), masks=masks[i : i + 1].clone()).masks
+        assert torch.equal(together[i : i + 1], alone), i

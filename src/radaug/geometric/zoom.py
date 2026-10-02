@@ -9,7 +9,7 @@ import torch
 import torch.nn.functional as F  # noqa: N812
 
 from radaug import _random as rnd
-from radaug._boxes import filter_targets
+from radaug._boxes import MASK_CHUNK, filter_targets
 from radaug.base import Augmentation, Sample, check_probability, check_targets
 
 
@@ -20,7 +20,8 @@ class Zoom(Augmentation):
     Per axis, a zoom-in randomly crops the enlarged volume and a zoom-out randomly places the
     shrunken volume on a canvas of the original shape. Boxes are scaled and shifted accordingly,
     clamped to the image, and dropped when their centre leaves the image (see ``center_margin``).
-    The image is resized trilinearly, masks with nearest-exact interpolation.
+    The image is resized trilinearly, masks with nearest-exact interpolation. The result has a
+    different size, so new tensors are returned (nothing can be done in place).
 
     Attributes:
         prob: Probability of applying the zoom.
@@ -88,10 +89,13 @@ class Zoom(Augmentation):
             fill = float(image.min().item()) if self.fill_value is None else self.fill_value
         out_image = _place(zoomed, crop, pad, size, fill)
 
-        out_masks = masks
-        if masks is not None:
-            resized = _resize(masks, factors, "nearest-exact")
-            out_masks = _place(resized, crop, pad, size, 0.0).to(masks.dtype)
+        out_masks = None
+        if masks is not None:  # in chunks to limit the float temporaries of the resampling
+            out_masks = torch.empty_like(masks)
+            for start in range(0, masks.shape[0], MASK_CHUNK):
+                block = masks[start : start + MASK_CHUNK]
+                resized = _resize(block, factors, "nearest-exact")
+                out_masks[start : start + MASK_CHUNK] = _place(resized, crop, pad, size, 0.0)
 
         if boxes is None:
             return Sample(out_image, boxes, labels, out_masks)

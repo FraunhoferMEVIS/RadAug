@@ -18,8 +18,23 @@ and [RadYOLO](https://github.com/FraunhoferMEVIS/RadYOLO).
 | `masks`  | per-instance `(N, D, H, W)`                                                         |
 
 `boxes`, `labels` and `masks` are optional and only used by geometric augmentations; intensity
-augmentations pass them through untouched. Inputs are never modified in place. Randomness comes
-from the global torch RNG (`torch.manual_seed`).
+augmentations pass them through untouched. Randomness comes from the global torch RNG
+(`torch.manual_seed`).
+
+### In-place operation
+
+For speed and low memory use, augmentations **modify their inputs in place** wherever possible
+(the original image is normally not needed after augmentation in training). Always continue with
+the returned `Sample` and do not reuse the inputs; call `sample.clone()` (or `image.clone()`)
+first if you need the original.
+
+| Augmentation | Behaviour |
+|---|---|
+| `GaussianNoise`, `MultiplicativeBrightness`, `AdditiveBrightness`, `Contrast`, `Gamma`, `ChannelDropout`, `Cutout` | image modified in place and returned; no full-size temporaries |
+| `GaussianBlur`, `LowResolution`, `GIN` | image modified in place, computed channel by channel (temporaries of one channel) |
+| `Rotation` | returns a new image, uses the input as scratch space (do not reuse it); masks are rotated in place |
+| `Zoom`, `Mirror` | return new image and mask tensors (the output size differs / a flip cannot be done in place) |
+| boxes | updated in place by `Mirror` and `MinBoxExtent`; instances dropped by a filter produce new tensors |
 
 ## Usage
 

@@ -8,6 +8,13 @@ Conventions used everywhere in the package:
   indexes ``D``.
 * ``labels``: ``(N,)`` tensor of any dtype, aligned with ``boxes``.
 * ``masks``: ``(N, D, H, W)`` per-instance masks, aligned with ``boxes``.
+
+Augmentations work **in place** where possible to save memory and time: the tensors passed to
+``apply`` may be modified and the returned tensors may share their storage. Always continue with
+the returned :class:`Sample` and do not reuse the inputs afterwards; call :meth:`Sample.clone`
+first if the originals are still needed. Augmentations that cannot work in place (``Zoom``,
+``Mirror``) return new tensors; ``Rotation`` returns a new image but uses its input as scratch
+space, so the input is no longer valid.
 """
 
 from __future__ import annotations
@@ -31,12 +38,23 @@ class Sample(NamedTuple):
     labels: torch.Tensor | None = None
     masks: torch.Tensor | None = None
 
+    def clone(self) -> Sample:
+        """Return a deep copy (use it to keep the original, as augmentations work in place)."""
+        image, boxes, labels, masks = self
+        return Sample(
+            image.clone(),
+            None if boxes is None else boxes.clone(),
+            None if labels is None else labels.clone(),
+            None if masks is None else masks.clone(),
+        )
+
 
 class Augmentation(ABC):
     """Base class of all augmentations.
 
-    Inputs are never modified in place. An augmentation that does not fire (probability gate)
-    may return the input tensors unchanged.
+    Augmentations modify their inputs in place where possible (see the module docstring), so use
+    the returned sample and not the inputs. An augmentation that does not fire (probability
+    gate) returns the input tensors unchanged.
     """
 
     @abstractmethod
@@ -74,8 +92,8 @@ class IntensityAugmentation(Augmentation):
     """Base class for augmentations that only change voxel values.
 
     Subclasses are keyword-only dataclasses with a ``prob`` field (the probability that the
-    augmentation fires on a call) and implement :meth:`_transform`, which receives a private copy
-    of the image.
+    augmentation fires on a call) and implement :meth:`_transform`, which modifies the image in
+    place.
     """
 
     prob: float
@@ -85,7 +103,7 @@ class IntensityAugmentation(Augmentation):
 
     @abstractmethod
     def _transform(self, image: torch.Tensor) -> torch.Tensor:
-        """Transform ``image`` (a private copy that may be modified in place)."""
+        """Transform ``image`` in place and return it (or a new tensor if that is impossible)."""
 
     def apply(
         self,
@@ -98,7 +116,7 @@ class IntensityAugmentation(Augmentation):
         check_image(image)
         if not rnd.chance(self.prob):
             return Sample(image, boxes, labels, masks)
-        return Sample(self._transform(image.clone()), boxes, labels, masks)
+        return Sample(self._transform(image), boxes, labels, masks)
 
 
 class Compose(Augmentation):

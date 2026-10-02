@@ -12,7 +12,7 @@ from radaug.base import IntensityAugmentation, check_range
 
 @dataclass(frozen=True, kw_only=True)
 class MultiplicativeBrightness(IntensityAugmentation):
-    """Multiply the image by a random factor.
+    """Multiply the image by a random factor (in place).
 
     Attributes:
         prob: Probability of applying the augmentation.
@@ -32,12 +32,12 @@ class MultiplicativeBrightness(IntensityAugmentation):
         count = 1 if self.synchronize_channels else image.shape[0]
         factors = [rnd.uniform(*self.multiplier_range) for _ in range(count)]
         tensor = torch.tensor(factors, dtype=image.dtype, device=image.device)
-        return image * tensor.view(-1, 1, 1, 1)
+        return image.mul_(tensor.view(-1, 1, 1, 1))
 
 
 @dataclass(frozen=True, kw_only=True)
 class AdditiveBrightness(IntensityAugmentation):
-    """Add a constant drawn from ``N(mu, sigma**2)`` to the image.
+    """Add a constant drawn from ``N(mu, sigma**2)`` to the image (in place).
 
     Attributes:
         prob: Probability of applying the augmentation.
@@ -61,4 +61,4 @@ class AdditiveBrightness(IntensityAugmentation):
         count = 1 if self.synchronize_channels else image.shape[0]
         shifts = [rnd.normal(self.mu, self.sigma) for _ in range(count)]
         tensor = torch.tensor(shifts, dtype=image.dtype, device=image.device)
-        return image + tensor.view(-1, 1, 1, 1)
+        return image.add_(tensor.view(-1, 1, 1, 1))

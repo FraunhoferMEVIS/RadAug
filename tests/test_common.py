@@ -3,8 +3,23 @@ from __future__ import annotations
 import pytest
 import torch
 
-from radaug import GIN, Compose, GaussianNoise, Pipeline, Zoom
-from tests.conftest import always_on
+from radaug import (
+    GIN,
+    AdditiveBrightness,
+    ChannelDropout,
+    Compose,
+    Contrast,
+    Cutout,
+    Gamma,
+    GaussianBlur,
+    GaussianNoise,
+    LowResolution,
+    MultiplicativeBrightness,
+    Pipeline,
+    Sample,
+    Zoom,
+)
+from tests.conftest import always_on, clone_sample
 
 ALL = always_on()
 IDS = [f"{type(a).__name__}-{i}" for i, a in enumerate(ALL)]
@@ -12,9 +27,9 @@ IDS = [f"{type(a).__name__}-{i}" for i, a in enumerate(ALL)]
 
 @pytest.mark.parametrize("aug", ALL, ids=IDS)
 def test_contract(aug, sample, device) -> None:
-    originals = {k: v.clone() for k, v in sample.items()}
     for _ in range(5):
-        out = aug.apply(**sample)
+        current = clone_sample(sample)
+        out = aug.apply(**current)
         assert out.image.shape == sample["image"].shape
         assert out.image.dtype == sample["image"].dtype
         assert out.image.device.type == device.type
@@ -24,8 +39,6 @@ def test_contract(aug, sample, device) -> None:
         assert out.boxes.device.type == device.type
         assert out.masks.dtype == sample["masks"].dtype
         assert out.masks.shape[1:] == sample["image"].shape[1:]
-    for key, value in originals.items():
-        assert torch.equal(sample[key], value), f"{key} was modified in place"
 
 
 @pytest.mark.parametrize("aug", ALL, ids=IDS)
@@ -39,30 +52,74 @@ def test_optional_targets(aug, sample) -> None:
 
 
 def test_intensity_leaves_targets_untouched(sample) -> None:
+    original = sample["image"].clone()
     out = GaussianNoise(prob=1.0).apply(**sample)
     assert out.boxes is sample["boxes"]
     assert out.labels is sample["labels"]
     assert out.masks is sample["masks"]
-    assert not torch.equal(out.image, sample["image"])
+    assert not torch.equal(out.image, original)
+
+
+IN_PLACE = (
+    GaussianNoise,
+    GaussianBlur,
+    MultiplicativeBrightness,
+    AdditiveBrightness,
+    Contrast,
+    LowResolution,
+    Gamma,
+    GIN,
+    ChannelDropout,
+    Cutout,
+)
+
+
+@pytest.mark.parametrize(
+    "aug", [a for a in ALL if isinstance(a, IN_PLACE)], ids=lambda a: type(a).__name__
+)
+def test_image_is_modified_in_place(aug, sample) -> None:
+    """These augmentations write into the input tensor and return that same tensor."""
+    image = sample["image"]
+    for _ in range(3):
+        out = aug.apply(**sample)
+        assert out.image.data_ptr() == image.data_ptr()
+        assert out.image.shape == image.shape
+
+
+def test_changes_are_visible_through_the_input(sample) -> None:
+    image = sample["image"]
+    original = image.clone()
+    GaussianNoise(prob=1.0, sigma_range=(0.5, 0.5)).apply(image)
+    assert not torch.equal(image, original)
+
+
+def test_sample_clone_is_independent(sample) -> None:
+    original = Sample(**sample)
+    copy = original.clone()
+    for before, after in zip(original, copy, strict=True):
+        assert torch.equal(before, after)
+        assert before.data_ptr() != after.data_ptr()
+    assert Sample(sample["image"]).clone().boxes is None
 
 
 def test_probability_zero_is_identity(sample) -> None:
     import dataclasses
 
+    expected = clone_sample(sample)
     for aug in ALL:
         if not hasattr(aug, "prob"):
             continue  # MinBoxExtent and ChannelDropout have no probability
         out = dataclasses.replace(aug, prob=0.0).apply(**sample)
-        assert torch.equal(out.image, sample["image"])
-        assert torch.equal(out.boxes, sample["boxes"])
+        assert torch.equal(out.image, expected["image"])
+        assert torch.equal(out.boxes, expected["boxes"])
 
 
 def test_seed_reproducibility(sample) -> None:
     pipeline = Pipeline(gin=GIN(prob=1.0))
     torch.manual_seed(123)
-    first = pipeline.apply(**sample)
+    first = pipeline.apply(**clone_sample(sample))
     torch.manual_seed(123)
-    second = pipeline.apply(**sample)
+    second = pipeline.apply(**clone_sample(sample))
     assert torch.equal(first.image, second.image)
     assert torch.equal(first.boxes, second.boxes)
 
@@ -71,7 +128,7 @@ def test_pipeline_keeps_targets_aligned(sample) -> None:
     pipeline = Pipeline(gin=GIN(prob=0.5))
     for seed in range(40):
         torch.manual_seed(seed)
-        out = pipeline.apply(**sample)
+        out = pipeline.apply(**clone_sample(sample))
         assert out.image.shape == sample["image"].shape
         assert out.boxes.shape[0] == out.labels.shape[0] == out.masks.shape[0]
 

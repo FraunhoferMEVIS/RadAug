@@ -236,7 +236,7 @@ def render(
     rows: list[tuple[str, Sample]] = [("original", sample)]
     for i in range(n_samples):
         torch.manual_seed(seed + i)
-        rows.append((f"sample {i + 1}", spec.augmentation.apply(*sample)))
+        rows.append((f"sample {i + 1}", spec.augmentation.apply(*sample.clone())))  # works in place
 
     _, D, H, W = sample.image.shape
     n_original = 0 if sample.boxes is None else len(sample.boxes)

@@ -49,7 +49,7 @@ class Cutout(Augmentation):
         if not rnd.chance(self.prob):
             return Sample(image, boxes, labels, masks)
 
-        out_image = image.clone()
+        out_image = image  # filled in place
         D, H, W = image.shape[1:]
         low, high = (float(v.item()) for v in torch.aminmax(image))
         alive = (

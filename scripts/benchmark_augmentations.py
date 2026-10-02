@@ -2,8 +2,9 @@
 
 Each augmentation (probability 1, default parameters) and two pipelines are applied to a random
 multi-channel volume with boxes, labels and instance masks. Input data is created beforehand, so
-host-to-device transfer is not part of the timings. radaug augmentations never modify their input,
-so the copy they make internally is part of the measured time.
+host-to-device transfer is not part of the timings. radaug augmentations work in place, so every
+timed run gets a fresh copy of the data that is made outside the timed region (as for
+batchgeneratorsv2).
 
 Cases: the individual augmentations, ``pipeline_all_steps`` (every step) and ``pipeline_common``
 (without GIN, channel dropout and min-box-extent, i.e. only the steps that also exist in
@@ -132,7 +133,7 @@ def main() -> None:
 
     def make_runners(sample: Sample) -> dict[str, Runner]:
         return {
-            name: Runner(run=lambda state, aug=aug: aug.apply(*state), setup=lambda: sample)
+            name: Runner(run=lambda state, aug=aug: aug.apply(*state), setup=sample.clone)
             for name, aug in build_augmentations(args.channels, args.per_channel).items()
         }
 

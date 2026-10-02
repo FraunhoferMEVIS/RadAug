@@ -30,7 +30,7 @@ resampled with ``--seg-mode``, default nearest neighbour) is transformed alongsi
 whereas radaug transforms ``--instances`` binary instance masks plus boxes.
 
 batchgeneratorsv2 transforms modify their input in place, so every timed run gets a fresh copy of
-the data that is created outside the timed region (radaug's internal copy is part of its timings).
+the data that is created outside the timed region. The radaug benchmark does the same.
 """
 
 from __future__ import annotations

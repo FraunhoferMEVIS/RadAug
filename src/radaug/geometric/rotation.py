@@ -10,7 +10,7 @@ import torch
 import torch.nn.functional as F  # noqa: N812
 
 from radaug import _random as rnd
-from radaug._boxes import filter_targets
+from radaug._boxes import MASK_CHUNK, filter_targets
 from radaug.base import Augmentation, Sample, check_probability, check_range, check_targets
 
 
@@ -73,21 +73,27 @@ class Rotation(Augmentation):
         theta[0, :, :3] = linear.to(image.dtype)
         grid = F.affine_grid(theta, [1, C, D, H, W], align_corners=True)
 
+        # Constant fill by shifting the image so that the fill value becomes 0 (the padding value
+        # of grid_sample). The input is used as scratch space: it is shifted in place and is not
+        # restored, as the original is not needed after the augmentation.
         fill = float(image.min().item()) if self.fill_value is None else self.fill_value
-        out_image = (
-            F.grid_sample(
-                image[None] - fill, grid, mode="bilinear", padding_mode="zeros", align_corners=True
-            )[0]
-            + fill
-        )
+        if fill != 0.0:
+            image.sub_(fill)
+        out_image = F.grid_sample(
+            image[None], grid, mode="bilinear", padding_mode="zeros", align_corners=True
+        )[0]
+        if fill != 0.0:
+            out_image.add_(fill)
 
         out_masks = masks
-        if masks is not None:
-            sampled = F.grid_sample(
-                masks[None].to(image.dtype), grid, mode="nearest", padding_mode="zeros",
-                align_corners=True,
-            )[0]  # fmt: skip
-            out_masks = (sampled > 0.5).to(masks.dtype)
+        if masks is not None:  # in place, in chunks to limit the float temporaries
+            for start in range(0, masks.shape[0], MASK_CHUNK):
+                block = masks[start : start + MASK_CHUNK]
+                sampled = F.grid_sample(
+                    block[None].to(image.dtype), grid, mode="nearest", padding_mode="zeros",
+                    align_corners=True,
+                )[0]  # fmt: skip
+                block.copy_(sampled > 0.5)
 
         if boxes is None:
             return Sample(out_image, boxes, labels, out_masks)

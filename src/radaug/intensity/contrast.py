@@ -12,7 +12,7 @@ from radaug.base import IntensityAugmentation, check_range
 
 @dataclass(frozen=True, kw_only=True)
 class Contrast(IntensityAugmentation):
-    """Scale deviations from the per-channel mean: ``(x - mean) * factor + mean``.
+    """Scale deviations from the per-channel mean: ``(x - mean) * factor + mean`` (in place).
 
     The original value range is not preserved.
 
@@ -35,4 +35,5 @@ class Contrast(IntensityAugmentation):
         factors = [rnd.uniform(*self.contrast_range) for _ in range(count)]
         tensor = torch.tensor(factors, dtype=image.dtype, device=image.device).view(-1, 1, 1, 1)
         mean = image.mean(dim=(1, 2, 3), keepdim=True)
-        return (image - mean) * tensor + mean
+        # (x - mean) * f + mean == x * f + mean * (1 - f): two passes over the image
+        return image.mul_(tensor).add_(mean * (1 - tensor))

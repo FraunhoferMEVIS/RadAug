@@ -14,7 +14,7 @@ _EPS = 1e-7
 
 @dataclass(frozen=True, kw_only=True)
 class Gamma(IntensityAugmentation):
-    """Per channel ``((x - min) / (max - min)) ** gamma * (max - min) + min``.
+    """Per channel ``((x - min) / (max - min)) ** gamma * (max - min) + min`` (in place).
 
     Optionally inverts the channel around the transform and rescales it to its original mean and
     standard deviation.
@@ -45,18 +45,20 @@ class Gamma(IntensityAugmentation):
             invert = rnd.chance(self.p_invert)
             retain = rnd.chance(self.p_retain_stats)
             gamma = shared if shared is not None else rnd.uniform(*self.gamma_range)
-            image[c] = _gamma(image[c], gamma, invert, retain)
+            _gamma_(image[c], gamma, invert, retain)
         return image
 
 
-def _gamma(x: torch.Tensor, gamma: float, invert: bool, retain_stats: bool) -> torch.Tensor:
+def _gamma_(x: torch.Tensor, gamma: float, invert: bool, retain_stats: bool) -> None:
+    """Apply the gamma correction to the channel ``x`` in place."""
     if invert:
-        x = -x
+        x.neg_()
     if retain_stats:
         mean, std = x.mean(), x.std()
     low, high = torch.aminmax(x)
     span = high - low
-    x = ((x - low) / span.clamp(min=_EPS)) ** gamma * span + low
+    x.sub_(low).div_(span.clamp(min=_EPS)).pow_(gamma).mul_(span).add_(low)
     if retain_stats:
-        x = (x - x.mean()) * (std / x.std().clamp(min=_EPS)) + mean
-    return -x if invert else x
+        x.sub_(x.mean()).mul_(std / x.std().clamp(min=_EPS)).add_(mean)
+    if invert:
+        x.neg_()

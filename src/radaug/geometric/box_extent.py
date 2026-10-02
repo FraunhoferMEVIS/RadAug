@@ -41,4 +41,6 @@ class MinBoxExtent(Augmentation):
         low, high = boxes[:, :3], boxes[:, 3:]
         center = (low + high) / 2
         half = torch.clamp((high - low) / 2, min=self.min_extent / 2)
-        return Sample(image, torch.cat([center - half, center + half], dim=1), labels, masks)
+        boxes[:, :3] = center - half  # boxes are updated in place
+        boxes[:, 3:] = center + half
+        return Sample(image, boxes, labels, masks)

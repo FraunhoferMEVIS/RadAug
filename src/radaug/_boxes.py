@@ -6,6 +6,10 @@ import torch
 
 from radaug.base import Sample
 
+# Instance masks that are resampled per call by the geometric augmentations. Resampling in chunks
+# bounds the float temporaries (one volume per mask) without a call per mask.
+MASK_CHUNK = 4
+
 
 def filter_targets(
     keep: torch.Tensor,
