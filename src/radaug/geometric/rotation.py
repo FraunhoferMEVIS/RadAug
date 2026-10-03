@@ -87,9 +87,11 @@ class Rotation(Augmentation):
         if masks is not None:  # in place, in chunks to limit the float temporaries
             for start in range(0, masks.shape[0], MASK_CHUNK):
                 block = masks[start : start + MASK_CHUNK]
+                # The masks may live on another device than the image (e.g. CPU masks): they are
+                # resampled on the device of the image and copied back.
                 sampled = F.grid_sample(
-                    block[None].to(image.dtype), grid, mode="nearest", padding_mode="zeros",
-                    align_corners=True,
+                    block[None].to(device=image.device, dtype=image.dtype), grid, mode="nearest",
+                    padding_mode="zeros", align_corners=True,
                 )[0]  # fmt: skip
                 block.copy_(sampled > 0.5)
 

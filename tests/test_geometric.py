@@ -227,3 +227,44 @@ def test_sampling_grid_equals_affine_grid(shape, device) -> None:
     grid = _sampling_grid(matrix.tolist(), shape, torch.float32, device)
     assert torch.allclose(grid, reference, atol=1e-6)
     assert _sampling_grid(matrix.tolist(), shape, torch.float16, device).dtype == torch.float16
+
+
+@pytest.mark.parametrize("shape", [(1, 1, 16, 16), (1, 2, 12, 12), (2, 1, 1, 9)])
+def test_zoom_handles_thin_volumes(shape, device) -> None:
+    """Axes of one (or a few) voxels must not collapse to zero size, whatever the factor."""
+    for seed in range(60):
+        torch.manual_seed(seed)
+        image = torch.randn(*shape, device=device)
+        D, H, W = shape[1:]
+        boxes = torch.tensor([[0.0, 0, 0, W / 2, H / 2, max(D, 1)]], device=device)
+        masks = torch.ones(1, D, H, W, dtype=torch.uint8, device=device)
+        out = Zoom(prob=1.0, min_zoom=0.2, max_zoom=1.5).apply(
+            image, boxes, torch.tensor([1]), masks
+        )
+        assert out.image.shape == image.shape
+        assert out.masks.shape[1:] == image.shape[1:]
+        assert torch.isfinite(out.image).all()
+
+
+def test_zoom_leaves_single_slice_axis_unchanged_when_shrinking(patched) -> None:
+    patched(uniform=lambda lo, hi: 0.5, randint=lambda lo, hi: lo)
+    image = torch.arange(16.0).reshape(1, 1, 4, 4)
+    out = Zoom(prob=1.0).apply(image)
+    assert out.image.shape == image.shape
+    assert out.image.shape[1] == 1  # the single slice survives
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
+def test_rotation_with_masks_on_another_device() -> None:
+    """Masks on the CPU are rotated (in place) although the image is on the GPU."""
+    torch.manual_seed(0)
+    image = torch.randn(1, 14, 16, 18, device="cuda")
+    masks = torch.zeros(2, 14, 16, 18, dtype=torch.uint8)
+    masks[0, 3:10, 4:12, 5:13] = 1
+    reference = masks.clone().cuda()
+    aug = Rotation(prob=1.0, angle_x=(0, 0), angle_y=(0, 0), angle_z=(25, 25))
+    out = aug.apply(image.clone(), masks=masks)
+    assert out.masks.device.type == "cpu"
+    assert out.masks.data_ptr() == masks.data_ptr()
+    expected = aug.apply(image.clone(), masks=reference).masks
+    assert torch.equal(out.masks.cuda(), expected)

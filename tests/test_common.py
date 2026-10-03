@@ -200,3 +200,18 @@ def test_half_precision_is_respected(aug, dtype, sample) -> None:
     assert torch.isfinite(out.image.float()).all()
     assert out.masks.dtype == sample["masks"].dtype
     assert out.boxes.dtype == sample["boxes"].dtype  # targets stay float32 whatever the image dtype
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
+@pytest.mark.parametrize("aug", ALL, ids=IDS)
+def test_targets_may_live_on_another_device(aug) -> None:
+    """A GPU image with CPU boxes, labels and masks works and the targets stay on the CPU."""
+    torch.manual_seed(0)
+    image = torch.randn(2, 12, 14, 16, device="cuda")
+    boxes = torch.tensor([[1.0, 1, 1, 6, 6, 6], [5.0, 4, 3, 12, 11, 9]])
+    labels = torch.tensor([1, 2])
+    masks = torch.zeros(2, 12, 14, 16, dtype=torch.uint8)
+    masks[0, 1:6, 1:6, 1:6] = 1
+    out = aug.apply(image, boxes, labels, masks)
+    assert out.image.device.type == "cuda"
+    assert out.boxes.device.type == out.labels.device.type == out.masks.device.type == "cpu"

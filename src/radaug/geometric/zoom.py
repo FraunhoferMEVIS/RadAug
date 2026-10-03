@@ -21,7 +21,8 @@ class Zoom(Augmentation):
     shrunken volume on a canvas of the original shape. Boxes are scaled and shifted accordingly,
     clamped to the image, and dropped when their centre leaves the image (see ``center_margin``).
     The image is resized trilinearly, masks with nearest-exact interpolation. The result has a
-    different size, so new tensors are returned (nothing can be done in place).
+    different size, so new tensors are returned (nothing can be done in place). An axis is never
+    shrunk below one voxel, so thin volumes (such as a single slice) are zoomed less than drawn.
 
     Attributes:
         prob: Probability of applying the zoom.
@@ -70,11 +71,12 @@ class Zoom(Augmentation):
         else:
             factors = tuple(rnd.uniform(self.min_zoom, self.max_zoom) for _ in range(3))
 
+        # A zoomed axis must keep at least one voxel: thin volumes (e.g. a single slice) cannot be
+        # shrunk below their size, so the factor of such an axis is raised to just above 1 / size.
+        factors = tuple(max(f, (1 + 1e-6) / n) for f, n in zip(factors, size, strict=True))
+
         zoomed = _resize(image, factors, "trilinear")
         new_size = tuple(zoomed.shape[1:])
-        if min(new_size) < 1:
-            msg = f"zoom factors {factors} shrink the volume {size} to {new_size}"
-            raise ValueError(msg)
 
         crop, pad = [], []
         for new, old in zip(new_size, size, strict=True):
