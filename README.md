@@ -101,7 +101,7 @@ uv run scripts/visualize_augmentations.py --device cuda         # run the augmen
 ## Benchmark
 
 `scripts/benchmark_augmentations.py` times every augmentation (probability 1, default parameters)
-and two pipelines on random multi-channel volumes with boxes and masks, on CPU and GPU. For each
+on random multi-channel volumes with boxes and masks, on CPU and GPU. For each
 device and volume size it writes the mean and standard deviation of the execution time to
 `benchmark_results/benchmark_cpu.csv` and `benchmark_gpu.csv` (plus `metadata_radaug.json` with the
 environment, including the CPU and the RAM: size, type, speed and modules where the OS exposes them).
@@ -126,7 +126,7 @@ uv run --group compare scripts/benchmark_batchgeneratorsv2.py
 ```
 
 Its docstring lists how each case maps to batchgeneratorsv2 and what has no counterpart (GIN,
-channel dropout, boxes). The `pipeline_common` case of both scripts contains only the shared steps.
+channel dropout, boxes).
 
 ## Development
 

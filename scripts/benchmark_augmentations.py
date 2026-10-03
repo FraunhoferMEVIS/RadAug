@@ -1,14 +1,13 @@
 """Benchmark the execution time of every radaug augmentation on CPU and GPU.
 
-Each augmentation (probability 1, default parameters) and two pipelines are applied to a random
+Each augmentation (probability 1, default parameters) is applied to a random
 multi-channel volume with boxes, labels and instance masks. Input data is created beforehand, so
 host-to-device transfer is not part of the timings. radaug augmentations work in place, so every
 timed run gets a fresh copy of the data that is made outside the timed region (as for
 batchgeneratorsv2).
 
-Cases: the individual augmentations, ``pipeline_all_steps`` (every step) and ``pipeline_common``
-(without GIN, channel dropout and min-box-extent, i.e. only the steps that also exist in
-``batchgeneratorsv2``; see ``benchmark_batchgeneratorsv2.py``).
+Cases: the individual augmentations (see ``benchmark_batchgeneratorsv2.py`` for the counterpart
+of the ones that also exist in ``batchgeneratorsv2``).
 
 One CSV per device is written to ``--out`` (``benchmark_cpu.csv``, ``benchmark_gpu.csv``) together
 with ``metadata_radaug.json``. See ``benchmark_common.py`` for the columns.
@@ -46,7 +45,6 @@ from radaug import (
     MinBoxExtent,
     Mirror,
     MultiplicativeBrightness,
-    Pipeline,
     Rotation,
     Sample,
     Zoom,
@@ -57,7 +55,7 @@ if TYPE_CHECKING:
 
 
 def build_augmentations(channels: int, per_channel: bool) -> dict[str, Augmentation]:
-    """All augmentations at probability 1 (default parameters) plus two pipelines."""
+    """All augmentations at probability 1 (default parameters)."""
     dropout = ChannelDropout(probabilities=(0.5,) * channels)
     augmentations: dict[str, Augmentation] = {
         "zoom": Zoom(prob=1.0),
@@ -90,25 +88,6 @@ def build_augmentations(channels: int, per_channel: bool) -> dict[str, Augmentat
             "gamma_per_channel": Gamma(prob=1.0, synchronize_channels=False),
             "gin_per_channel": GIN(prob=1.0, synchronize_channels=False),
         }
-    steps = {
-        "zoom": Zoom(prob=1.0),
-        "rotation": Rotation(prob=1.0),
-        "cutout": Cutout(prob=1.0),
-        "mirror": Mirror(prob=1.0),
-        "noise": GaussianNoise(prob=1.0),
-        "blur": GaussianBlur(prob=1.0),
-        "multiplicative_brightness": MultiplicativeBrightness(prob=1.0),
-        "additive_brightness": AdditiveBrightness(prob=1.0),
-        "contrast": Contrast(prob=1.0),
-        "low_resolution": LowResolution(prob=1.0),
-        "gamma": Gamma(prob=1.0),
-    }
-    augmentations["pipeline_all_steps"] = Pipeline(
-        **steps, gin=GIN(prob=1.0), channel_dropout=dropout
-    )
-    augmentations["pipeline_common"] = Pipeline(
-        **steps, min_box_extent=None, gin=None, channel_dropout=None
-    )
     return augmentations
 
 

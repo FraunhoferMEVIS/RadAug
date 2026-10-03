@@ -21,11 +21,9 @@ How the cases map to batchgeneratorsv2 (probability 1, radaug's default paramete
 * ``gaussian_noise``, ``gaussian_blur``, ``multiplicative_brightness``, ``additive_brightness``,
   ``contrast``, ``low_resolution``, ``gamma``: the equivalent intensity transforms
   (``--per-channel`` adds the variants with independent channels).
-* ``pipeline_common``: all of the above in radaug's pipeline order, with the rotation and scaling
-  combined in one ``SpatialTransform``.
 
 Not available in batchgeneratorsv2 and therefore missing here: GIN, channel dropout, minimum box
-extent and bounding boxes in general (``pipeline_all_steps``). Only a segmentation (one label map,
+extent and bounding boxes in general. Only a segmentation (one label map,
 resampled with ``--seg-mode``, default nearest neighbour) is transformed alongside the image,
 whereas radaug transforms ``--instances`` binary instance masks plus boxes.
 
@@ -167,14 +165,6 @@ def build_transforms(data: Data, per_channel: bool, seg_mode: str) -> dict[str, 
     }
     if per_channel:
         transforms |= {f"{k}_per_channel": v for k, v in intensity(sync=False).items()}
-    transforms["pipeline_common"] = ComposeTransforms(
-        [
-            spatial(size, rotate=True, zoom=True, seg_mode=seg_mode),
-            *cutouts(size, value_range),
-            mirror,
-            *intensity(sync=True).values(),
-        ]
-    )
     return transforms
 
 
