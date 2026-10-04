@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 import torch
 
 from radaug import _random as rnd
 from radaug.base import Augmentation, Sample, check_probability, check_targets
 
+Axis = Literal["x", "y", "z"]
+
 # axis name -> (dim in a (C, D, H, W) image and (N, D, H, W) masks, box columns of its min/max)
-_AXES = {"x": (3, 0), "y": (2, 1), "z": (1, 2)}
+_AXES: dict[Axis, tuple[int, int]] = {"x": (3, 0), "y": (2, 1), "z": (1, 2)}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -27,7 +30,7 @@ class Mirror(Augmentation):
     """
 
     prob: float = 0.5
-    axes: tuple[str, ...] = ("x", "y", "z")
+    axes: tuple[Axis, ...] = ("x", "y", "z")
     axis_prob: float = 0.5
 
     def __post_init__(self) -> None:
