@@ -18,6 +18,9 @@ authors = [
   {name = "Kai Geissler", email = "kai.geissler@mevis.fraunhofer.de"},
 ]
 
+[project.urls]
+Repository = "https://github.com/FraunhoferMEVIS/radaug"
+
 [dependency-groups]
 dev = ["matplotlib", "numpy", "pytest>=8", "ruff", "ty"]
 # Reference library for scripts/benchmark_batchgeneratorsv2.py; install with `--group compare`.
