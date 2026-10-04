@@ -40,7 +40,6 @@ uv run scripts/benchmark_augmentations.py --sizes 128 256 --repeats 5
 uv run scripts/benchmark_augmentations.py --devices cuda                # GPU only (or: --devices cpu)
 uv run scripts/benchmark_augmentations.py --per-channel                 # also the unsynchronised variants
 uv run scripts/benchmark_augmentations.py --devices cuda --dtype float16   # half precision (GPU)
-uv run scripts/benchmark_augmentations.py --list                        # names of the cases
 ```
 
 How the measurement works:
@@ -61,12 +60,6 @@ How the measurement works:
 CSV columns: `library, device, dtype, volume_size, augmentation, status, repeats, mean_s, std_s`
 (sample standard deviation, n-1)`, min_s, max_s, peak_extra_gpu_mem_mb` (GPU only: peak allocation
 on top of the inputs).
-
-Example (RTX 4070 Ti, 256^3 volume, 2 channels, 4 instance masks): float16 compared to float32 makes
-rotation, noise, brightness, contrast and GIN 1.7-2x faster and gamma 5x, and cuts their peak memory
-by a third to a half. Zoom (uint8 masks are unaffected) and blur (cuDNN has no fast half-precision
-convolution for a single channel) gain only 1.1-1.3x; cutout, mirror, channel dropout and min box
-extent touch little data and do not change.
 
 ### Comparison with batchgeneratorsv2
 
