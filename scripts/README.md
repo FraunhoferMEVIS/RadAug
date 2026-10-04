@@ -32,7 +32,7 @@ multi-channel volumes with boxes and masks, on CPU and GPU. For each device and 
 writes the mean and standard deviation of the execution time (and min/max, and the peak extra GPU
 memory) to `benchmark_results/benchmark_cpu.csv` and `benchmark_gpu.csv`. Next to them,
 `metadata_radaug.json` records the environment: Python, torch and CUDA versions, the CPU (model,
-cores, threads), the RAM (size, type, speed and modules where the OS exposes them) and the GPU.
+threads), the installed RAM (GiB) and the GPU.
 
 ```bash
 uv run scripts/benchmark_augmentations.py                               # 128^3, 256^3, 384^3 on CPU and GPU

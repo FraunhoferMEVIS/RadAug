@@ -28,6 +28,7 @@ import subprocess
 import sys
 import time
 import traceback
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -200,76 +201,47 @@ def measure(
 # --------------------------------------------------------------------------------- metadata
 
 
-def _run(command: list[str]) -> str | None:
-    """Stdout of ``command``, or ``None`` if it is unavailable or fails."""
-    try:
-        result = subprocess.run(  # noqa: S603
-            command, capture_output=True, text=True, timeout=15, check=True
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout.strip() or None
-
-
 def describe_cpu() -> dict[str, object]:
-    """CPU model name and core counts (best effort; falls back to ``platform.processor()``)."""
-    name: str | None = None
-    physical: str | None = None
+    """CPU model name and thread counts (best effort; falls back to ``platform.processor()``)."""
+    name = None
     if sys.platform == "win32":
-        try:
+        with suppress(OSError):
             key_path = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_path) as key:
                 name = str(winreg.QueryValueEx(key, "ProcessorNameString")[0])
-        except OSError:
-            pass
-        physical = _run(  # sum over sockets
-            [
-                "powershell",
-                "-NoProfile",
-                "-Command",
-                "(Get-CimInstance Win32_Processor | Measure-Object NumberOfCores -Sum).Sum",
-            ]
-        )
     elif sys.platform == "darwin":
-        name = _run(["sysctl", "-n", "machdep.cpu.brand_string"])
-        physical = _run(["sysctl", "-n", "hw.physicalcpu"])
+        with suppress(OSError, subprocess.SubprocessError):
+            name = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],  # noqa: S607
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
     else:
-        cpuinfo = Path("/proc/cpuinfo")
-        if cpuinfo.exists():
-            for line in cpuinfo.read_text(errors="replace").splitlines():
+        with suppress(OSError):
+            for line in Path("/proc/cpuinfo").read_text(errors="replace").splitlines():
                 if line.startswith("model name"):
                     name = line.partition(":")[2]
                     break
-        topology = _run(["lscpu", "-p=CORE,SOCKET"])
-        if topology:
-            physical = str(len({ln for ln in topology.splitlines() if not ln.startswith("#")}))
     return {
         "name": " ".join((name or platform.processor() or "unknown").split()),
-        "physical_cores": int(physical) if physical and physical.isdigit() else None,
         "logical_cores": os.cpu_count(),
         "torch_threads": torch.get_num_threads(),
     }
 
 
-_SMBIOS_MEMORY_TYPES = {
-    20: "DDR",
-    21: "DDR2",
-    24: "DDR3",
-    26: "DDR4",
-    27: "LPDDR",
-    28: "LPDDR2",
-    29: "LPDDR3",
-    30: "LPDDR4",
-    34: "DDR5",
-    35: "LPDDR5",
-}
 GIB = 2**30
 
 
-def _windows_memory_bytes() -> tuple[int, int]:
-    """Total and available physical memory in bytes (``GlobalMemoryStatusEx``)."""
+def total_memory_bytes() -> int | None:
+    """Installed physical memory in bytes, or ``None`` if the OS does not tell."""
+    if sys.platform != "win32":
+        try:
+            return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        except (ValueError, OSError, AttributeError):
+            return None
 
-    class MemoryStatus(ctypes.Structure):
+    class MemoryStatus(ctypes.Structure):  # MEMORYSTATUSEX
         _fields_ = (
             ("dwLength", ctypes.c_ulong),
             ("dwMemoryLoad", ctypes.c_ulong),
@@ -285,106 +257,7 @@ def _windows_memory_bytes() -> tuple[int, int]:
     status = MemoryStatus()
     status.dwLength = ctypes.sizeof(MemoryStatus)
     ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))  # type: ignore[attr-defined]
-    return status.ullTotalPhys, status.ullAvailPhys
-
-
-def _windows_memory_modules() -> list[dict[str, object]]:
-    """Installed memory modules from SMBIOS (capacity, type code, speeds)."""
-    command = (
-        "Get-CimInstance Win32_PhysicalMemory | "
-        "Select-Object Capacity,SMBIOSMemoryType,Speed,ConfiguredClockSpeed | "
-        "ConvertTo-Json -Compress"
-    )
-    output = _run(["powershell", "-NoProfile", "-Command", command])
-    if not output:
-        return []
-    try:
-        data = json.loads(output)
-    except json.JSONDecodeError:
-        return []
-    return [data] if isinstance(data, dict) else list(data)
-
-
-def _parse_dmidecode(text: str) -> list[dict[str, str]]:
-    """Populated ``Memory Device`` entries of ``dmidecode -t memory`` output."""
-    devices = []
-    for block in text.split("\n\n"):
-        if "Memory Device" not in block:
-            continue
-        fields = dict(line.strip().split(": ", 1) for line in block.splitlines() if ": " in line)
-        if fields.get("Size", "")[:1].isdigit():
-            devices.append(fields)
-    return devices
-
-
-def describe_memory() -> dict[str, object]:
-    """System memory: total/available size and, where readable, type, speed and modules.
-
-    The OS reports the sizes everywhere. Type and speed come from SMBIOS (PowerShell on Windows,
-    ``dmidecode`` - which usually needs root - on Linux, ``system_profiler`` on macOS) and are
-    ``None`` if they cannot be read.
-    """
-    total = available = None
-    mem_type: str | None = None
-    speed: int | None = None
-    sizes: list[float] = []
-
-    if sys.platform == "win32":
-        total, available = _windows_memory_bytes()
-        modules = _windows_memory_modules()
-        sizes = [round(int(m["Capacity"]) / GIB, 1) for m in modules if m.get("Capacity")]
-        types = {
-            _SMBIOS_MEMORY_TYPES.get(
-                int(m["SMBIOSMemoryType"]), f"SMBIOS type {m['SMBIOSMemoryType']}"
-            )
-            for m in modules
-            if m.get("SMBIOSMemoryType")
-        }
-        mem_type = "/".join(sorted(types)) or None
-        speeds = {int(m.get("ConfiguredClockSpeed") or m.get("Speed") or 0) for m in modules}
-        speed = max(speeds) or None if speeds else None
-    elif sys.platform == "darwin":
-        size = _run(["sysctl", "-n", "hw.memsize"])
-        total = int(size) if size and size.isdigit() else None
-        profile = _run(["system_profiler", "SPMemoryDataType"]) or ""
-        for line in profile.splitlines():
-            key, _, value = line.strip().partition(": ")
-            if key == "Type" and not mem_type:
-                mem_type = value
-            elif key == "Speed" and not speed:
-                speed = int("".join(ch for ch in value.split()[0] if ch.isdigit()) or 0) or None
-    else:
-        meminfo = Path("/proc/meminfo")
-        if meminfo.exists():
-            kib = {
-                line.split(":")[0]: int(line.split()[1])
-                for line in meminfo.read_text().splitlines()
-                if len(line.split()) >= 2 and line.split()[1].isdigit()
-            }
-            total = kib.get("MemTotal", 0) * 1024 or None
-            available = kib.get("MemAvailable", 0) * 1024 or None
-        devices = _parse_dmidecode(_run(["dmidecode", "-t", "memory"]) or "")
-        types = {d["Type"] for d in devices if d.get("Type", "").startswith(("DDR", "LPDDR"))}
-        mem_type = "/".join(sorted(types)) or None
-        rates = [
-            int(d[k].split()[0])
-            for d in devices
-            for k in ("Configured Memory Speed", "Configured Clock Speed", "Speed")
-            if k in d and d[k].split()[0].isdigit()
-        ]
-        speed = max(rates) if rates else None
-        for device in devices:
-            number, _, unit = device["Size"].partition(" ")
-            sizes.append(round(int(number) * (1 / 1024 if unit.startswith("M") else 1), 1))
-
-    return {
-        "total_gib": round(total / GIB, 1) if total else None,
-        "available_gib": round(available / GIB, 1) if available else None,
-        "type": mem_type,
-        "speed_mts": speed,
-        "modules": len(sizes) or None,
-        "module_sizes_gib": sizes or None,
-    }
+    return status.ullTotalPhys
 
 
 def write_metadata(
@@ -402,7 +275,7 @@ def write_metadata(
         "torch_cuda": torch.version.cuda,
         "libraries": libraries,
         "cpu": describe_cpu(),
-        "memory": describe_memory(),
+        "memory_gib": round((total_memory_bytes() or 0) / GIB, 1) or None,
         "cuda_devices": [torch.cuda.get_device_name(d) for d in devices if d.type == "cuda"],
         "settings": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
     }
