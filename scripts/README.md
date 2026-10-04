@@ -62,8 +62,10 @@ CSV columns: `library, device, dtype, volume_size, augmentation, status, repeats
 on top of the inputs).
 
 Example (RTX 4070 Ti, 256^3 volume, 2 channels, 4 instance masks): float16 compared to float32 makes
-the individual augmentations 1.3-5.8x faster (gamma 5.8x, noise 3.7x, GIN 2.2x) and halves their
-peak memory.
+rotation, noise, brightness, contrast and GIN 1.7-2x faster and gamma 5x, and cuts their peak memory
+by a third to a half. Zoom (uint8 masks are unaffected) and blur (cuDNN has no fast half-precision
+convolution for a single channel) gain only 1.1-1.3x; cutout, mirror, channel dropout and min box
+extent touch little data and do not change.
 
 ### Comparison with batchgeneratorsv2
 

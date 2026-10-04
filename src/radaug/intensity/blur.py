@@ -17,8 +17,9 @@ class GaussianBlur(IntensityAugmentation):
     """Blur with an anisotropic Gaussian (independent sigma per axis, zero padding at borders).
 
     The result is written back into the image channel by channel, so only about two channels of
-    temporary memory are needed. The three 1D convolutions are done with ``conv1d`` on a reshaped
-    volume, which is faster than ``conv3d`` in float32 and half precision.
+    temporary memory are needed. The three 1D convolutions are ``conv2d`` calls with a ``(k, 1)``
+    or ``(1, k)`` kernel on views of the volume, which is much faster than ``conv3d`` and avoids
+    the transposing copies that ``conv1d`` along a non-contiguous axis needs.
 
     Attributes:
         prob: Probability of applying the blur.
@@ -38,7 +39,7 @@ class GaussianBlur(IntensityAugmentation):
         kernels = self._draw_kernels(image.device) if self.synchronize_channels else None
         for c in range(image.shape[0]):
             channel_kernels = kernels or self._draw_kernels(image.device)
-            image[c].copy_(_blur_conv1d(image[c], channel_kernels))
+            image[c].copy_(_blur_conv2d(image[c], channel_kernels))
         return image
 
     def _draw_kernels(self, device: torch.device) -> list[torch.Tensor]:
@@ -54,12 +55,14 @@ def _kernel(sigma: float, device: torch.device) -> torch.Tensor:
     return kernel / kernel.sum()
 
 
-def _blur_conv1d(x: torch.Tensor, kernels: list[torch.Tensor]) -> torch.Tensor:
-    """Blur one channel ``(D, H, W)``: ``conv1d`` along each axis (moved last), zero padding."""
-    for axis, kernel in enumerate(kernels):
-        moved = x.movedim(axis, -1)
-        shape = moved.shape
-        weight = kernel.to(x.dtype).view(1, 1, -1)
-        out = F.conv1d(moved.reshape(-1, 1, shape[-1]), weight, padding=(kernel.numel() - 1) // 2)
-        x = out.view(shape).movedim(-1, axis)
-    return x
+def _blur_conv2d(x: torch.Tensor, kernels: list[torch.Tensor]) -> torch.Tensor:
+    """Blur one channel ``(D, H, W)`` with zero padding: one ``conv2d`` per axis on views of ``x``.
+
+    D is blurred on the ``(D, H * W)`` matrix, H on ``(D, 1, H, W)`` and W on the same view.
+    """
+    D, H, W = x.shape
+    k_d, k_h, k_w = (k.to(x.dtype) for k in kernels)
+    pad_d, pad_h, pad_w = ((k.numel() - 1) // 2 for k in kernels)
+    x = F.conv2d(x.reshape(1, 1, D, H * W), k_d.view(1, 1, -1, 1), padding=(pad_d, 0))
+    x = F.conv2d(x.view(D, 1, H, W), k_h.view(1, 1, -1, 1), padding=(pad_h, 0))
+    return F.conv2d(x, k_w.view(1, 1, 1, -1), padding=(0, pad_w)).view(D, H, W)

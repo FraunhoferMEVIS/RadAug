@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+
 import pytest
 import torch
 import torch.nn.functional as F  # noqa: N812
@@ -15,7 +17,8 @@ from radaug import (
     LowResolution,
     MultiplicativeBrightness,
 )
-from radaug.intensity.blur import _blur_conv1d, _kernel
+from radaug.intensity.blur import _blur_conv2d, _kernel
+from radaug.intensity.gin import _apply_net
 
 
 @pytest.fixture
@@ -178,7 +181,7 @@ def test_blur_matches_conv3d(shape, sigmas, device) -> None:
         padding[axis] = (kernel.numel() - 1) // 2
         reference = F.conv3d(reference, kernel.view(shape5), padding=tuple(padding))
     assert torch.allclose(
-        _blur_conv1d(x, kernels), reference[0, 0], atol=2e-3
+        _blur_conv2d(x, kernels), reference[0, 0], atol=2e-3
     )  # atol: TF32 on GPUs
 
 
@@ -204,3 +207,35 @@ def test_gin_norm_does_not_overflow_in_half_precision(synchronize, device) -> No
     out = GIN(prob=1.0, synchronize_channels=synchronize).apply(image).image
     assert out.dtype == torch.float16
     assert torch.isfinite(out.float()).all()
+
+
+def _reference_net(layers, alpha, channel: torch.Tensor) -> torch.Tensor:
+    """The network written with plain ``conv3d`` calls in float32."""
+    source = channel.float()[None, None]
+    out = source
+    for i, (weight, bias) in enumerate(layers):
+        out = F.conv3d(out, weight.float(), bias.float(), padding=weight.shape[-1] // 2)
+        if i < len(layers) - 1:
+            out = F.leaky_relu(out)
+    out = alpha * source + (1 - alpha) * out
+    return (out * source.norm() / (out.norm() + 1e-6))[0, 0]
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
+@pytest.mark.parametrize("kernels", [(1, 1, 1), (3, 3, 3), (3, 1, 3), (1, 3, 1)])
+def test_gin_network_matches_conv3d_reference(kernels, dtype, device) -> None:
+    """Matrix-product layers and ``conv3d`` layers equal a plain float32 ``conv3d`` network."""
+    torch.manual_seed(0)
+    dims = [1, 3, 3, 1]
+    layers = [
+        (
+            torch.randn(n_out, n_in, k, k, k, device=device, dtype=dtype),
+            torch.randn(n_out, device=device, dtype=dtype),
+        )
+        for (n_in, n_out), k in zip(itertools.pairwise(dims), kernels, strict=True)
+    ]
+    channel = torch.randn(7, 9, 11, device=device, dtype=dtype)
+    expected = _reference_net(layers, 0.4, channel)
+    _apply_net((layers, 0.4), channel)
+    tolerance = 2e-3 if dtype == torch.float32 else 1e-1  # TF32 / half rounding
+    assert torch.allclose(channel.float(), expected, atol=tolerance, rtol=tolerance)

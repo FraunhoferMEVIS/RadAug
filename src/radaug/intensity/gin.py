@@ -67,16 +67,25 @@ class GIN(IntensityAugmentation):
 
 
 def _apply_net(net: _Net, channel: torch.Tensor) -> None:
-    """Replace the channel ``(D, H, W)`` by the blended, norm-preserving network output."""
+    """Replace the channel ``(D, H, W)`` by the blended, norm-preserving network output.
+
+    Activations are ``(channels, voxels)`` matrices. A 1x1x1 layer is a matrix product, which is
+    much faster than ``conv3d`` for the very small channel counts used here.
+    """
     layers, alpha = net
-    source = channel[None, None]
+    shape = channel.shape
+    source = channel.reshape(1, -1)
     out = source
     for i, (weight, bias) in enumerate(layers):
-        out = F.conv3d(out, weight, bias, padding=weight.shape[-1] // 2)
+        n_out, n_in, k = weight.shape[:3]
+        if k == 1:
+            out = torch.addmm(bias[:, None], weight.view(n_out, n_in), out)
+        else:
+            out = F.conv3d(out.view(1, n_in, *shape), weight, bias, padding=1).view(n_out, -1)
         if i < len(layers) - 1:
-            out = F.leaky_relu_(out)  # in place on the fresh convolution output
+            out = F.leaky_relu_(out)  # in place on the fresh layer output
     # Frobenius norms accumulate in float32: in half precision they overflow above 65504.
     norm_in = torch.linalg.vector_norm(source, dtype=torch.float32)
     out.mul_(1 - alpha).add_(source, alpha=alpha)  # alpha * input + (1 - alpha) * network
-    out.mul_(norm_in / (torch.linalg.vector_norm(out, dtype=torch.float32) + 1e-6))
-    channel.copy_(out[0, 0])
+    scale = norm_in / (torch.linalg.vector_norm(out, dtype=torch.float32) + 1e-6)
+    torch.mul(out.view(shape), scale, out=channel)
