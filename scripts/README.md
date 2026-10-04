@@ -36,7 +36,8 @@ cores, threads), the RAM (size, type, speed and modules where the OS exposes the
 
 ```bash
 uv run scripts/benchmark_augmentations.py                               # 128^3, 256^3, 384^3 on CPU and GPU
-uv run scripts/benchmark_augmentations.py --sizes 128 256 --repeats 5 --devices cuda
+uv run scripts/benchmark_augmentations.py --sizes 128 256 --repeats 5
+uv run scripts/benchmark_augmentations.py --devices cuda                # GPU only (or: --devices cpu)
 uv run scripts/benchmark_augmentations.py --per-channel                 # also the unsynchronised variants
 uv run scripts/benchmark_augmentations.py --devices cuda --dtype float16   # half precision (GPU)
 uv run scripts/benchmark_augmentations.py --list                        # names of the cases
