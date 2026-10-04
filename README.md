@@ -31,7 +31,8 @@ image, boxes, labels, masks = pipeline.apply(image, boxes, labels)
 Geometric: `Zoom`, `Rotation`, `Cutout`, `Mirror`, `MinBoxExtent`.
 
 Intensity: `GaussianNoise`, `GaussianBlur`, `MultiplicativeBrightness`, `AdditiveBrightness`,
-`Contrast`, `LowResolution`, `Gamma`, `GIN`, `ChannelDropout`.
+`Contrast`, `LowResolution`, `Gamma`, `GIN` ([Ouyang et al., 2023](https://doi.org/10.1109/TMI.2022.3224067)),
+`ChannelDropout`.
 
 Intensity augmentations that act per channel have a `synchronize_channels` option (one random draw for all channels, or an independent one per channel).
 
@@ -70,14 +71,14 @@ uv run ty check
 The `scripts/` folder contains a visual sanity check and speed benchmarks for the augmentations,
 see [scripts/README.md](scripts/README.md).
 
-# Disclaimer
+## Disclaimer
 
 The software is not qualified for use as a medical product or as part thereof. Provided 'as is' without specific verification or validation.
 
-# License
+## License
 
 RadAug is licensed under the \<todo> license.
 
-# Contact
+## Contact
 
 Kai Geissler, kai.geissler\<at>mevis.fraunhofer.de, Fraunhofer Institute for Digital Medicine MEVIS, Germany

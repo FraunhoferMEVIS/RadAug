@@ -1,4 +1,9 @@
-"""Global Intensity Non-linear (GIN) augmentation with a randomly initialised conv net."""
+"""Global Intensity Non-linear (GIN) augmentation with a randomly initialised conv net.
+
+Reference: C. Ouyang et al., "Causality-inspired Single-source Domain Generalization for Medical
+Image Segmentation", IEEE Transactions on Medical Imaging 42(4), 2023,
+https://doi.org/10.1109/TMI.2022.3224067 (preprint: https://arxiv.org/abs/2111.12525).
+"""
 
 from __future__ import annotations
 
@@ -17,6 +22,9 @@ _Net = tuple[list[tuple[torch.Tensor, torch.Tensor]], float]  # ((weight, bias) 
 @dataclass(frozen=True, kw_only=True)
 class GIN(IntensityAugmentation):
     """Pass the image through a freshly randomised conv net and blend with the input (in place).
+
+    This is the global intensity non-linear augmentation of Ouyang et al. (see the module
+    docstring for the reference).
 
     Weights and biases are drawn from ``N(0, 1)`` on each call. Per layer, a 1x1x1 or 3x3x3 kernel
     is picked; leaky ReLU follows every layer but the last. The output is blended with the input by
