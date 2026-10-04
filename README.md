@@ -2,7 +2,7 @@
 
 Data augmentations for 3D medical image segmentation and object detection in radiology that run on CPU and GPU.
 
-The package only is implemented using PyTorch needing no other runtime dependency. The augmentations run on whatever device the input image lives on.
+The package is implemented using PyTorch needing no other runtime dependencies. The augmentations run on whatever device the input image lives on.
 The implemented data augmentations are based on [batchgenerators](https://github.com/MIC-DKFZ/batchgenerators) and [RadYOLO](https://github.com/FraunhoferMEVIS/RadYOLO).
 
 ## Usage
@@ -24,6 +24,35 @@ image, *_ = GaussianNoise(prob=0.5, sigma_range=(0.0, 0.05)).apply(image)
 # The default full pipeline; replace a step, or pass None to drop it.
 pipeline = Pipeline(zoom=Zoom(prob=0.3), gin=GIN(prob=0.2), cutout=None)
 image, boxes, labels, masks = pipeline.apply(image, boxes, labels)
+```
+
+### Calling augmentations and the `Sample` result
+
+An augmentation is called with `apply(image, boxes, labels, masks)` or, equivalently, directly as
+`augmentation(image, boxes, labels, masks)`. Only `image` is required. The result is a `Sample`, a
+named tuple `(image, boxes, labels, masks)` that can be unpacked or accessed by name; targets that
+were not passed come back as `None`. Geometric augmentations return the targets of the surviving
+instances (boxes that leave the image are dropped from `boxes`, `labels` and `masks` together).
+
+```python
+sample = Mirror(prob=1.0)(image, boxes, labels, masks)
+sample.image, sample.boxes            # access by name
+image, boxes, labels, masks = sample  # or unpack
+
+backup = sample.clone()  # a deep copy, as augmentations may modify their inputs (see below)
+```
+
+### Combining augmentations with `Compose`
+
+`Compose` runs a sequence of augmentations in the given order and returns the final `Sample`.
+Use it to build a custom pipeline; `Pipeline` is the ready-made one with a fixed order. Your own
+augmentation only needs to subclass `Augmentation` and implement `apply`.
+
+```python
+from radaug import Compose, GaussianBlur, Mirror, Rotation
+
+augment = Compose([Mirror(), Rotation(prob=0.3), GaussianBlur(prob=0.5)])
+image, boxes, labels, masks = augment(image, boxes, labels, masks)
 ```
 
 ## Augmentations
@@ -56,7 +85,7 @@ For speed and low memory use, augmentations **modify their inputs in place** whe
 ### Half precision
 
 Images may be `float16` or `bfloat16`, which halves the memory traffic.
-Every augmentation keeps the image dtype (masks stay integer, boxes stay float32) and computes in it.
+Every augmentation keeps the image dtype and computes in it; boxes keep their own floating point dtype and masks keep their dtype (bool or integer).
 The speed-up is a **GPU effect**: PyTorch's CPU kernels for half precision are usually much slower than float32, so use float32 on the CPU.
 
 ## Development
