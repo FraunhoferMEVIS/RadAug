@@ -22,7 +22,14 @@ authors = [
 Repository = "https://github.com/FraunhoferMEVIS/radaug"
 
 [dependency-groups]
-dev = ["matplotlib", "numpy", "pytest>=8", "ruff", "ty"]
+dev = [
+    "matplotlib",
+    "numpy",
+    "pytest>=8",
+    "pytest-cov>=7.1.0",
+    "ruff",
+    "ty",
+]
 # Reference library for scripts/benchmark_batchgeneratorsv2.py; install with `--group compare`.
 compare = ["batchgeneratorsv2"]
 

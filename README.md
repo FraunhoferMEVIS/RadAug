@@ -93,6 +93,7 @@ The speed-up is a **GPU effect**: PyTorch's CPU kernels for half precision are u
 ```bash
 uv sync
 uv run pytest
+uv run pytest --cov=radaug --cov-report=term-missing  # test coverage, with the uncovered lines
 uv run ruff check
 uv run ty check
 ```

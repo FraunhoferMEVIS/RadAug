@@ -7,3 +7,5 @@ build/
 .ruff_cache/
 augmentation_samples/
 benchmark_results/
+.coverage
+htmlcov/
