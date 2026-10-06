@@ -36,7 +36,7 @@ instances (boxes that leave the image are dropped from `boxes`, `labels` and `ma
 
 ```python
 sample = Mirror(prob=1.0)(image, boxes, labels, masks)
-sample.image, sample.boxes            # access by name
+sample.image, sample.boxes  # access by name
 image, boxes, labels, masks = sample  # or unpack
 
 backup = sample.clone()  # a deep copy, as augmentations may modify their inputs (see below)

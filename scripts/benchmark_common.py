@@ -8,6 +8,9 @@ CSV files with identical columns so that their results can be joined on ``volume
     std_s (sample standard deviation, n-1), min_s, max_s, peak_extra_gpu_mem_mb (GPU only: peak
     allocation on top of the inputs)
 
+Next to each of these files a ``*_runs.csv`` file holds the individual timed runs (one row per run:
+the first six columns above identify the case, then ``run`` (0-based), ``seed`` and ``time_s``).
+
 For every device and volume size, ``--repeats`` timed runs follow ``--warmup`` untimed runs. Every
 run uses a different seed, so the spread includes the variation caused by random parameters. On
 CUDA the device is synchronised before and after each timed call. Out-of-memory errors and other
@@ -57,6 +60,7 @@ COLUMNS = (
     "max_s",
     "peak_extra_gpu_mem_mb",
 )
+RUN_COLUMNS = (*COLUMNS[:5], "run", "seed", "time_s")  # case identification + one timed run
 MIB = 2**20
 SMALLEST_SIZE = 16  # used to list the available augmentations without building large inputs
 
@@ -147,8 +151,11 @@ def measure(
     repeats: int,
     warmup: int,
     seed: int,
-) -> dict[str, object]:
-    """Time one case and return a CSV row (failures become a ``status`` entry)."""
+) -> tuple[dict[str, object], list[float]]:
+    """Time one case; return its aggregate CSV row and the individual run times in seconds.
+
+    Failures become a ``status`` entry (and no run times).
+    """
     row: dict[str, object] = dict.fromkeys(COLUMNS, "")
     row |= {
         "library": library,
@@ -195,7 +202,7 @@ def measure(
         }
         if peak_extra is not None:
             row["peak_extra_gpu_mem_mb"] = f"{peak_extra:.1f}"
-    return row
+    return row, times
 
 
 # --------------------------------------------------------------------------------- metadata
@@ -318,7 +325,9 @@ def run_benchmark(
     make_data: Callable[[int, torch.device], Any],
     make_runners: Callable[[Any], dict[str, Runner]],
 ) -> None:
-    """Run all cases for all devices and sizes and write one CSV per device.
+    """Run all cases for all devices and sizes and write two CSV files per device.
+
+    One file holds the aggregates per case, the ``*_runs.csv`` file the individual timed runs.
 
     ``make_data(size, device)`` creates the inputs; ``make_runners(data)`` returns the named cases.
     """
@@ -342,9 +351,12 @@ def run_benchmark(
     write_metadata(args.out / f"metadata_{library}.json", args, devices, {library: library_version})
     for device in devices:
         path = args.out / csv_name(device)
-        with path.open("w", newline="") as handle:
+        runs_path = path.with_name(f"{path.stem}_runs{path.suffix}")
+        with path.open("w", newline="") as handle, runs_path.open("w", newline="") as runs_handle:
             writer = csv.DictWriter(handle, fieldnames=COLUMNS)
             writer.writeheader()
+            runs_writer = csv.DictWriter(runs_handle, fieldnames=RUN_COLUMNS)
+            runs_writer.writeheader()
             for size in args.sizes:
                 print(f"\n== {library}, {device.type}, {args.dtype}, {args.channels} x {size}^3 ==")
                 data = make_data(size, device)
@@ -352,7 +364,7 @@ def run_benchmark(
                 for name, runner in runners.items():
                     if args.only and name not in args.only:
                         continue
-                    row = measure(
+                    row, times = measure(
                         library,
                         name,
                         runner,
@@ -364,7 +376,17 @@ def run_benchmark(
                         args.seed,
                     )
                     writer.writerow(row)
+                    runs_writer.writerows(
+                        {
+                            **{column: row[column] for column in COLUMNS[:5]},
+                            "run": i,
+                            "seed": args.seed + i,
+                            "time_s": f"{time:.9f}",
+                        }
+                        for i, time in enumerate(times)
+                    )
                     handle.flush()
+                    runs_handle.flush()
                     detail = (
                         f"{float(str(row['mean_s'])):.4f} s +- {float(str(row['std_s'])):.4f}"
                         if row["status"] == "ok"
@@ -375,4 +397,4 @@ def run_benchmark(
                 gc.collect()
                 if device.type == "cuda":
                     torch.cuda.empty_cache()
-        print(f"wrote {path}")
+        print(f"wrote {path} and {runs_path.name}")

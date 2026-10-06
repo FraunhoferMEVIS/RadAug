@@ -58,14 +58,20 @@ How the measurement works:
   `min_s` column when comparing runs.
 
 CSV columns: `library, device, dtype, volume_size, augmentation, status, repeats, mean_s, std_s`
-(sample standard deviation, n-1)`, min_s, max_s, peak_extra_gpu_mem_mb` (GPU only: peak allocation
+(sample standard deviation, n-1), `min_s, max_s, peak_extra_gpu_mem_mb` (GPU only: peak allocation
 on top of the inputs).
+
+Next to each of these files, `benchmark_cpu_runs.csv` and `benchmark_gpu_runs.csv` contain the
+individual timed runs (warm-up runs are not recorded), one row per run, so that you can compute
+other statistics or plot the distributions. Columns: `library, device, dtype, volume_size,
+augmentation, run` (0-based), `seed` (the seed of that run) and `time_s`. Cases that failed
+(`status` is not `ok`) have no rows there.
 
 ### Comparison with batchgeneratorsv2
 
 `benchmark_batchgeneratorsv2.py` is the CPU counterpart for
 [batchgeneratorsv2](https://github.com/MIC-DKFZ/batchgeneratorsv2): same volumes, case names,
-parameters, CSV columns and timing procedure, writing `benchmark_batchgeneratorsv2_cpu.csv`. The two
+parameters, CSV columns and timing procedure, writing `benchmark_batchgeneratorsv2_cpu.csv` and `benchmark_batchgeneratorsv2_cpu_runs.csv`. The two
 result files can be joined on `volume_size` and `augmentation`. The library is installed through a
 separate dependency group:
 
