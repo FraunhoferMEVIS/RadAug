@@ -107,7 +107,7 @@ The software is not qualified for use as a medical product or as part thereof. P
 
 ## License
 
-RadAug is licensed under the \<todo> license.
+RadAug is licensed under the [Apache 2.0](LICENSE.txt) license.
 
 ## Contact
 
